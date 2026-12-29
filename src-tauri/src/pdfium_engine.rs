@@ -479,3 +479,66 @@ mod m2_geom_tests {
     }
 }
 
+
+/// Flatten all annotations and form appearances into page content streams via PDFium.
+pub fn flatten_pdfium_annots(bytes: &[u8]) -> Result<(Vec<u8>, usize), String> {
+    let _lock = PDFIUM_OP_LOCK.lock().unwrap();
+    let p = shared_pdfium()?;
+    let b = p.bindings();
+    let out = {
+        let raw = RawDoc::open(b, bytes, None)?;
+        let n = b.FPDF_GetPageCount(raw.h).max(0);
+        let mut done_pages = 0usize;
+        for idx in 0..n {
+            let pg = RawPage::open(b, raw.h, idx)?;
+            let res = b.FPDFPage_Flatten(pg.h, 0);
+            if res == 1 || res == 2 {
+                done_pages += 1;
+            }
+            // RawPage drop closes page handle.
+        }
+        let saved = save_with_flags(b, raw.h, 0)?;
+        (saved, done_pages)
+    };
+    Ok(out)
+}
+
+#[cfg(test)]
+mod m3_flatten_tests {
+    use super::*;
+    use pdf_core::annot_v2::{self, NewAnnotSpec};
+    use lopdf::{dictionary, Object, Stream};
+
+    #[test]
+    fn flatten_removes_annots_and_bakes_appearance_into_page() {
+        if crate::pdfium_dll_path().is_none() {
+            return;
+        }
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let cid = doc.add_object(Stream::new(dictionary! {}, b"".to_vec()));
+        let pid = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![Object::from(0), Object::from(0), Object::from(595), Object::from(842)],
+            "Resources" => dictionary! {},
+            "Contents" => Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => vec![Object::from(pid)], "Count" => 1,
+        }));
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        annot_v2::add_pdf_annot(&mut doc, &NewAnnotSpec {
+            page: 1, kind: "rect".into(), rect: [50.0, 500.0, 120.0, 60.0], color: [0.1, 0.3, 0.85], line_width: 4.0,
+            ..Default::default()
+        }).unwrap();
+        let raw_pdf = pdf_core::save_to_bytes(&doc).unwrap();
+        assert_eq!(annot_v2::list_pdf_annots(&pdf_core::load(&raw_pdf).unwrap()).len(), 1);
+        let (flat_bytes, pages) = flatten_pdfium_annots(&raw_pdf).expect("flatten must succeed");
+        assert_eq!(pages, 1);
+        let flat_doc = pdf_core::load(&flat_bytes).unwrap();
+        assert_eq!(annot_v2::list_pdf_annots(&flat_doc).len(), 0, "annotations must be flattened away from /Annots");
+        let content = String::from_utf8_lossy(&flat_doc.get_page_content(pid)).into_owned();
+        assert!(!content.trim().is_empty(), "page content stream has flattened drawing ops");
+    }
+}

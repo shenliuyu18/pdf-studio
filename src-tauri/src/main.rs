@@ -733,6 +733,210 @@ fn compare_documents(state: State<AppState>, doc_id: u64, other_path: String) ->
     Ok(pdf_core::pro::compare_docs(&cur, &other))
 }
 
+
+// ---------------------------------------------------------------- M3: PDF annotations, review, outlines, XFDF
+
+#[derive(Serialize)]
+struct PdfOpResult {
+    base64: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    count: usize,
+}
+
+fn run_add_annot_bytes(bytes: &[u8], spec: &pdf_core::annot_v2::NewAnnotSpec) -> Result<(String, Vec<u8>), String> {
+    let mut doc = pdf_core::load(bytes).map_err(estr)?;
+    let id = pdf_core::annot_v2::add_pdf_annot(&mut doc, spec)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    Ok((id, out))
+}
+
+fn commit_out_bytes(state: &State<AppState>, doc_id: u64, out: Vec<u8>) -> String {
+    if let Ok(mut docs) = state.docs.lock() {
+        let _ = doc_state::commit_map_bytes(&mut docs, doc_id, out.clone());
+    }
+    encode(&out)
+}
+
+#[tauri::command]
+fn get_pdf_annots(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::annot_v2::PdfAnnotItem>, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    Ok(pdf_core::annot_v2::list_pdf_annots(&doc))
+}
+
+#[tauri::command]
+fn pdf_annot_add(state: State<AppState>, doc_id: u64, spec: pdf_core::annot_v2::NewAnnotSpec) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let (id, out) = run_add_annot_bytes(&raw, &spec)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id, count: 1 })
+}
+
+#[tauri::command]
+fn pdf_annot_update(state: State<AppState>, doc_id: u64, id: String, patch: pdf_core::annot_v2::UpdateAnnotPatch) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::annot_v2::update_pdf_annot(&mut doc, &id, &patch)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id, count: 1 })
+}
+
+#[tauri::command]
+fn pdf_annot_delete(state: State<AppState>, doc_id: u64, id: String) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::annot_v2::delete_pdf_annot(&mut doc, &id)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: String::new(), count: 1 })
+}
+
+#[tauri::command]
+fn pdf_annot_reply(state: State<AppState>, doc_id: u64, parent_id: String, text: String, author: String) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let rid = pdf_core::annot_v2::add_annot_reply(&mut doc, &parent_id, &text, &author)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: rid, count: 1 })
+}
+
+#[tauri::command]
+fn pdf_annots_commit_session(state: State<AppState>, doc_id: u64, annots: Vec<pdf_core::annotate::Annotation>) -> Result<PdfOpResult, String> {
+    use pdf_core::AnnKind;
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let count = annots.len();
+    for a in &annots {
+        let mut s = pdf_core::annot_v2::NewAnnotSpec::default();
+        s.color = a.color;
+        s.opacity = a.opacity;
+        s.line_width = a.line_width;
+        s.font_size = a.font_size;
+        match a.kind {
+            AnnKind::Rect => {
+                s.kind = "rect".into();
+                s.rect = a.rect.unwrap_or([50.0, 500.0, 100.0, 40.0]);
+            }
+            AnnKind::Highlight => {
+                s.kind = "highlight".into();
+                s.rect = a.rect.unwrap_or([50.0, 500.0, 100.0, 16.0]);
+            }
+            AnnKind::Ellipse => {
+                s.kind = "ellipse".into();
+                s.rect = a.rect.unwrap_or([50.0, 500.0, 80.0, 50.0]);
+            }
+            AnnKind::Line => {
+                s.kind = "line".into();
+                if let Some([x1, y1, x2, y2]) = a.line {
+                    s.points = vec![[x1, y1], [x2, y2]];
+                    s.rect = [x1.min(x2), y1.min(y2), (x1 - x2).abs().max(2.0), (y1 - y2).abs().max(2.0)];
+                }
+            }
+            AnnKind::Ink => {
+                s.kind = "ink".into();
+                if let Some(pts) = &a.points {
+                    s.ink_paths = vec![pts.clone()];
+                }
+            }
+            AnnKind::Text => {
+                s.kind = "freetext".into();
+                let txt = a.text.clone().unwrap_or_default();
+                let [px, py] = a.pos.unwrap_or([100.0, 600.0]);
+                let fs = if a.font_size > 0.0 { a.font_size } else { 12.0 };
+                let est_w = txt.chars().map(|c| if (c as u32) > 255 { fs } else { fs * 0.55 }).sum::<f32>() + 8.0;
+                s.rect = [px, py - fs * 0.25, est_w.max(20.0), fs * 1.4];
+                s.text = txt;
+            }
+        }
+        if !s.text.is_empty() || a.text.is_some() || s.text.is_empty() {
+            if let Some(t) = &a.text { if s.kind != "freetext" { s.text = t.clone(); } }
+        }
+        pdf_core::annot_v2::add_pdf_annot(&mut doc, &s)?;
+    }
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: String::new(), count })
+}
+
+#[tauri::command]
+fn pdf_annots_import_xfdf(state: State<AppState>, doc_id: u64, xml: String) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let n = pdf_core::xfdf::import_xfdf(&mut doc, &xml)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: String::new(), count: n })
+}
+
+#[tauri::command]
+fn pdf_annots_export_xfdf(state: State<AppState>, doc_id: u64, path: String) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let items = pdf_core::annot_v2::list_pdf_annots(&doc);
+    let xml = pdf_core::xfdf::export_xfdf(&items);
+    std::fs::write(&path, xml.as_bytes()).map_err(estr)?;
+    Ok(PdfOpResult { base64: String::new(), id: String::new(), count: items.len() })
+}
+
+#[tauri::command]
+fn pdf_annots_export_summary(state: State<AppState>, doc_id: u64, path: String) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let items = pdf_core::annot_v2::list_pdf_annots(&doc);
+    let pdf = pdf_core::xfdf::build_annotation_summary_pdf(&items)?;
+    std::fs::write(&path, pdf).map_err(estr)?;
+    Ok(PdfOpResult { base64: String::new(), id: String::new(), count: items.len() })
+}
+
+#[tauri::command]
+fn pdf_flatten_annots(state: State<AppState>, doc_id: u64) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let (out, pages) = pdfium_engine::flatten_pdfium_annots(&raw)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: String::new(), count: pages })
+}
+
+#[tauri::command]
+fn outline_get(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::outline_v2::OutlineNode>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::outline_v2::get_outline(&doc))
+}
+
+#[tauri::command]
+fn pdf_outline_add(state: State<AppState>, doc_id: u64, title: String, page: u32, parent_id: Option<String>) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::outline_v2::outline_add(&mut doc, &title, page, parent_id.as_deref())?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: String::new(), count: 1 })
+}
+
+#[tauri::command]
+fn pdf_outline_update(state: State<AppState>, doc_id: u64, id: String, title: String, page: u32) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::outline_v2::outline_update(&mut doc, &id, &title, page)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: String::new(), count: 1 })
+}
+
+#[tauri::command]
+fn pdf_outline_delete(state: State<AppState>, doc_id: u64, id: String) -> Result<PdfOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::outline_v2::outline_delete(&mut doc, &id)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_out_bytes(&state, doc_id, out);
+    Ok(PdfOpResult { base64: b64, id: String::new(), count: 1 })
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -1084,6 +1288,20 @@ fn main() {
             pdfium_find,
             page_text_geometry,
             search_text_precise,
+            get_pdf_annots,
+            pdf_annot_add,
+            pdf_annot_update,
+            pdf_annot_delete,
+            pdf_annot_reply,
+            pdf_annots_commit_session,
+            pdf_annots_import_xfdf,
+            pdf_annots_export_xfdf,
+            pdf_annots_export_summary,
+            pdf_flatten_annots,
+            outline_get,
+            pdf_outline_add,
+            pdf_outline_update,
+            pdf_outline_delete,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -1223,5 +1441,21 @@ mod tests {
         };
         assert_eq!(annots_count(&d1), 1);
         assert_eq!(annots_count(&d2), 1);
+    }
+
+    #[test]
+    fn m3_pure_annot_bytes_workflow_and_undo_stack() {
+        let base = m1_sample_pdf();
+        let mut store: std::collections::HashMap<u64, doc_state::DocEntry> = std::collections::HashMap::new();
+        store.insert(9, doc_state::DocEntry::new(base.clone(), false));
+        let spec = pdf_core::annot_v2::NewAnnotSpec { page: 1, kind: "highlight".into(), text: "重点标注".into(), ..Default::default() };
+        let (id, out1) = run_add_annot_bytes(&store.get(&9).unwrap().bytes, &spec).unwrap();
+        doc_state::commit_map_bytes(&mut store, 9, out1).unwrap();
+        assert_eq!(pdf_core::annot_v2::list_pdf_annots(&pdf_core::load(&store.get(&9).unwrap().bytes).unwrap()).len(), 1);
+        // Undo restores base byte length and removes added annotation.
+        store.get_mut(&9).unwrap().undo();
+        assert_eq!(store.get(&9).unwrap().bytes, base);
+        assert_eq!(pdf_core::annot_v2::list_pdf_annots(&pdf_core::load(&store.get(&9).unwrap().bytes).unwrap()).len(), 0);
+        assert!(!id.is_empty());
     }
 }

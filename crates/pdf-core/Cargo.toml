@@ -6,6 +6,7 @@ license.workspace = true
 description = "Lightweight Rust PDF engine: info, text extraction, page ops, annotation burning."
 
 [dependencies]
+quick-xml = { version = "0.42", default-features = false }
 subsetter = { version = "0.2.6", default-features = false }
 ttf-parser = "0.25"
 lopdf = { version = "0.48", features = ["chrono", "embed_image"] }

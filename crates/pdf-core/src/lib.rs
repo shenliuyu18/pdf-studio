@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub mod annotate;
+pub mod annot_v2;
+pub mod outline_v2;
+pub mod xfdf;
 pub mod cmap;
 pub mod encrypt;
 pub mod font_embed;
