@@ -915,14 +915,16 @@ mod layer_tests {
 /// Turn the document into a PDF Portfolio by adding a `/Collection` dictionary
 /// (works with `/EmbeddedFiles` attachments to show a file browser in viewers).
 pub fn enable_portfolio(doc: &mut Document, title: &str) -> Result<()> {
-    let coll = dictionary! {
+    let mut coll = dictionary! {
         "Type" => "Collection",
         "View" => Object::Name(b"D".to_vec()),
         "Schema" => dictionary! { "Type" => "CollectionSchema" },
         "Sort" => dictionary! { "Type" => "CollectionSort" },
     };
+    if !title.trim().is_empty() {
+        coll.set("Title", crate::annot_v2::make_pdf_string(title));
+    }
     doc.catalog_mut()?.set("Collection", Object::Dictionary(coll));
-    let _ = title;
     Ok(())
 }
 

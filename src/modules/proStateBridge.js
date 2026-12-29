@@ -58,6 +58,9 @@ export function initProStateBridge(ctx) {
         formFillMode: !!S._formFillMode,
         formDesignMode: !!S._formDesignMode,
         formFieldCount: S._formFieldCount || 0,
+        handMode: !!S._handMode,
+        spreadView: !!S._spread,
+        viewRotation: S._viewRot || 0,
       };
     },
   };
