@@ -1525,3 +1525,143 @@ body[data-office-theme="dark"] #ib-close:hover { background: rgba(255, 255, 255,
 
 .region-done-box { pointer-events: none; }
 .rb-del { pointer-events: auto; cursor: pointer; position: absolute; top: -9px; right: -9px; width: 18px; height: 18px; border-radius: 50%; background: #c42b1c; color: #fff; border: 1px solid #fff; font-size: 11px; line-height: 16px; padding: 0; text-align: center; }
+
+
+/* ============================================================
+   Office Ribbon UI Precision — local Word Review/View/Clipboard archetypes
+   ============================================================ */
+.rpanel { overflow-x: hidden; padding: 4px 8px 1px; min-height: 82px; }
+
+/* Group labels: 12px centered, clean separators */
+.rgroup { padding: 0 8px; margin: 1px 0; border-right-color: rgba(128, 128, 128, .18); }
+.rgroup:first-child { padding-left: 6px; }
+.rgroup:last-child { border-right: none; }
+.rglabel { font-size: 12px; line-height: 15px; min-height: 21px; padding: 2px 16px 4px; letter-spacing: .1px; }
+body[data-office-theme="colorful"] .rglabel, body[data-office-theme="white"] .rglabel { color: #3f3f3f; }
+
+/* Big buttons: 28px two-tone icon, nowrap 12px label, split caret centered below label */
+.rbig {
+  width: auto; min-width: 60px; height: 70px; padding: 7px 8px 4px; gap: 3px;
+  justify-content: flex-start; border-radius: 4px;
+}
+.rbig > span:not(.rb-caret) { font-size: 12px; line-height: 15px; white-space: nowrap; font-weight: 400; }
+.rbig .ic { width: 28px; height: 28px; stroke-width: 1.35; margin-bottom: 1px; }
+.rbig.active { font-weight: 500; border-color: var(--accent-border); }
+.rbig.active > span:not(.rb-caret) { font-weight: 500; }
+.rbig:hover { background: var(--control-hover); border-color: var(--border-strong); }
+.rbig.has-split { padding-bottom: 12px; }
+.rbig > .rb-caret {
+  position: absolute; left: 50%; right: auto; bottom: 1px; transform: translateX(-50%);
+  width: 22px; height: 10px; margin: 0; background: transparent;
+}
+.rbig > .rb-caret:hover { background: var(--accent-tint); }
+.rbig > .rb-caret .ic { width: 11px; height: 11px; }
+
+/* Small button vertical stacks (Office Clipboard/View/Editing stacks) */
+.rstack { display: flex; flex-direction: column; justify-content: center; gap: 1px; flex: 0 0 auto; padding: 1px 0; }
+.ritems.stacks-2 { flex-direction: row; gap: 4px; align-items: stretch; }
+.rstack > .rsm {
+  width: 100%; min-width: 0; height: 22px; min-height: 22px; padding: 0 7px 0 4px;
+  justify-content: flex-start; font-size: 12px; line-height: 22px; border-radius: 3px; gap: 5px;
+}
+.rstack > .rsm .ic { width: 15px; height: 15px; }
+.rsm { height: 24px; font-size: 12px; border-radius: 3px; }
+
+/* Find group polished */
+.find-items { width: 204px; }
+.find-row { height: 26px; min-height: 26px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 4px; padding: 0 7px; display: flex; align-items: center; }
+.find-actions { gap: 4px; }
+.find-actions .rsm { flex: 0 0 auto; padding: 0 7px; height: 22px; }
+
+/* Comment format group controls */
+.ritems.col3-stack { flex-direction: column; justify-content: center; gap: 3px; flex: 1; }
+.swatch-strip { align-items: center; gap: 5px !important; }
+.swatch-strip .swatch { width: 19px; height: 19px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .24); flex: 0 0 auto; }
+.rfield { font-size: 12px; gap: 6px; }
+.rfield input[type="range"] { accent-color: var(--accent); width: 82px; height: 18px; cursor: pointer; }
+.rfield input[type="color"] { width: 22px; height: 20px; padding: 1px; border-radius: 3px; }
+select#save-mode { height: 24px; font-size: 12px; border-radius: 4px; padding: 0 6px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); max-width: 176px; }
+
+/* Two-tone Fluent fills inside Ribbon only (titlebar QAT & menus stay monochrome) */
+#ribbon-body .duo-y { --duo-fill: #ffe06b; }
+#ribbon-body .duo-b { --duo-fill: #cfe6ff; }
+#ribbon-body .duo-gold { --duo-fill: #ffd36b; }
+#ribbon-body .duo-g { --duo-fill: #d4f0d8; }
+#ribbon-body .duo-r { --duo-fill: #f9d4cf; }
+body.dark #ribbon-body .duo-y { --duo-fill: #d9ad36; }
+body.dark #ribbon-body .duo-b { --duo-fill: #3f8fd8; }
+body.dark #ribbon-body .duo-gold { --duo-fill: #d69c2b; }
+body.dark #ribbon-body .duo-g { --duo-fill: #4aa96c; }
+body.dark #ribbon-body .duo-r { --duo-fill: #c95d55; }
+
+/* Ribbon collapse chevron at bottom-right of the ribbon card (local Office exact position) */
+#ribbon-toggle.ribbon-collapse {
+  position: absolute; right: 4px; bottom: 2px; width: 24px; height: 20px; margin: 0; padding: 0;
+  border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--text-2);
+  display: inline-flex; align-items: center; justify-content: center; z-index: 9; opacity: 1;
+}
+#ribbon-toggle.ribbon-collapse:hover { background: var(--control-hover); border-color: var(--border); color: var(--text); }
+#ribbon-toggle .ic { width: 13px; height: 13px; transform: rotate(180deg); transition: transform var(--dur) var(--ease-decel); }
+#ribbon-tabs.collapsed ~ #ribbon-body #ribbon-toggle .ic { transform: rotate(0deg); }
+#ribbon-tabs.collapsed ~ #ribbon-body #ribbon-toggle, #ribbon-tabs.peek ~ #ribbon-body #ribbon-toggle { opacity: 0; pointer-events: none; }
+body[data-ribbon-layout="simplified"] #simplified-strip { padding-right: 32px; }
+
+/* Adaptive collapsed group button (Office narrow-window group folding) */
+.rcollapsed-btn {
+  height: 70px; min-width: 64px; padding: 6px 10px 5px; margin: 1px 2px; align-self: center;
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text); font-size: 12px; flex: 0 0 auto;
+}
+.rcollapsed-btn:hover, .rcollapsed-btn.open { background: var(--control-hover); border-color: var(--accent); }
+.rcollapsed-btn > .rc-ic { width: 26px; height: 26px; color: var(--icon); }
+.rcollapsed-btn > .rc-lbl { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; line-height: 15px; white-space: nowrap; }
+.rcollapsed-btn > .rc-lbl .ic { width: 10px; height: 10px; }
+.rgroup.rgroup-collapsed { display: none !important; }
+
+/* Menu for adaptive collapsed group */
+#rgroup-menu {
+  position: fixed; visibility: hidden; opacity: 0; pointer-events: none; z-index: 560;
+  background: var(--popup); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: var(--shadow-lg); padding: 5px; min-width: 224px; max-width: 310px; max-height: 76vh; overflow-y: auto;
+  transform: scale(0.97) translateY(-4px); transform-origin: top left;
+  transition: opacity 110ms var(--ease-accel), transform 120ms var(--ease-accel), visibility 0s linear 120ms;
+}
+#rgroup-menu.open {
+  visibility: visible; opacity: 1; pointer-events: auto; transform: scale(1) translateY(0);
+  transition: opacity 150ms var(--ease-decel), transform 170ms var(--ease-decel), visibility 0s linear 0s;
+}
+#rgroup-menu button.menu-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  border: none; background: transparent; color: var(--text); padding: 8px 10px; border-radius: 4px; font-size: 12.5px;
+}
+#rgroup-menu button.menu-row:hover { background: var(--control-hover); }
+#rgroup-menu .menu-row .mi-label { flex: 1; }
+#rgroup-menu .mi-ic .ic { width: 16px; height: 16px; }
+#rgroup-menu .sep { height: 1px; background: var(--border); margin: 4px 6px; }
+
+@media print {
+  #ribbon-toggle, #rgroup-menu { display: none !important; }
+}
+
+.rpanel .ritems { flex: 0 0 auto; }
+.rpanel .ritems.combo-row { flex-direction: row; align-items: flex-start; gap: 2px; }
+.rgroup > .rstack { flex: 0 0 auto; align-self: stretch; }
+.rgroup { justify-content: flex-start; }
+
+.ritems.col3-stack > .rrow { min-height: 22px; height: 22px; }
+.ritems.col3-stack > .rrow.swatch-strip { height: 22px; }
+
+/* Fluent thin-track range slider (Office style) */
+.rfield input[type="range"], .mf-range-wrap input[type="range"] {
+  -webkit-appearance: none; appearance: none; background: transparent; height: 18px; margin: 0;
+}
+.rfield input[type="range"]::-webkit-slider-runnable-track,
+.mf-range-wrap input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px; background: var(--border-strong); border-radius: 2px;
+}
+.rfield input[type="range"]::-webkit-slider-thumb,
+.mf-range-wrap input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--accent); border: 1.5px solid #ffffff; margin-top: -4.5px;
+  box-shadow: 0 0 0 1px var(--accent); cursor: pointer;
+}
