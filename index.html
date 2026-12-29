@@ -521,6 +521,7 @@
           <div class="rgroup">
             <div class="ritems">
               <button id="btn-batch" class="rbig"><svg class="ic"><use href="#i-multi"/></svg><span>批量处理</span></button>
+              <button id="btn-action-wizard" class="rbig" title="可视化编辑多步动作并批量执行（容错继续、可暂停/取消）"><svg class="ic duo-b"><use href="#i-merge"/></svg><span>动作向导</span></button>
             </div>
             <div class="rglabel">自动化</div>
           </div>
@@ -584,7 +585,21 @@
             </div>
             <div class="rglabel">签名与验证</div>
           </div>
-        </section>
+                  <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-pades-sign" class="rbig" title="使用 Windows CNG 证书库或 PFX 私钥进行 PAdES 增量数字签名"><svg class="ic duo-b"><use href="#i-sign"/></svg><span>PAdES 签名</span></button>
+              <button id="btn-pades-verify" class="rbig" title="验证 PDF 内嵌数字签名的签名数学与字节完整性"><svg class="ic duo-g"><use href="#i-verify"/></svg><span>签名验证</span></button>
+            </div>
+            <div class="rglabel">证书数字签名</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-js-console" class="rbig" title="在隔离 QuickJS 沙箱中运行 PDF JavaScript"><svg class="ic duo-y"><use href="#i-text"/></svg><span>JS 沙箱</span></button>
+              <button id="btn-js-scripts" class="rbig" title="查看文档内嵌脚本（默认阻止）并授权沙箱运行"><svg class="ic duo-b"><use href="#i-bookmark"/></svg><span>文档脚本</span></button>
+            </div>
+            <div class="rglabel">PDF JavaScript</div>
+          </div>
+</section>
 
         <!-- 视图 -->
         <section class="rpanel" data-panel="view">

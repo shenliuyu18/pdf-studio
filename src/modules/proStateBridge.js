@@ -63,6 +63,7 @@ export function initProStateBridge(ctx) {
         viewRotation: S._viewRot || 0,
         measureKind: S._measureKind || null,
         ocrJobRunning: !!S._ocrJobRunning,
+        awOpen: !!S._awOpen,
       };
     },
   };
