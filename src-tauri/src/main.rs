@@ -13,6 +13,7 @@ mod doc_state;
 mod pdfium_engine;
 mod compare_vis;
 mod ocr_runtime;
+mod convert_offline;
 mod obj_edit;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -1523,6 +1524,140 @@ fn ocr_job_apply(state: State<AppState>, job_id: u64, doc_id: u64) -> Result<Str
     ocr_runtime::take_and_apply_job_bytes(job_id, doc_id, |bytes| commit_bytes_return(&state, doc_id, bytes))
 }
 
+
+// ---------------------------------------------------------------- M9: Offline format conversions and OFD
+
+#[tauri::command]
+fn pdf_export_office(state: State<AppState>, doc_id: u64, kind: String, mode: String, save_path: String) -> Result<convert_offline::ConvertReport, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let pages = pdf_core::load(&raw).map_err(estr)?.get_pages().len();
+    let out = match kind.as_str() {
+        "docx" => pdf_core::openxml::export_docx(&raw, &mode).map_err(estr)?,
+        "xlsx" => pdf_core::openxml::export_xlsx(&raw).map_err(estr)?,
+        "pptx" => pdf_core::openxml::export_pptx(&raw).map_err(estr)?,
+        other => return Err(format!("不支持的导出格式: {other}")),
+    };
+    std::fs::write(&save_path, &out).map_err(estr)?;
+    Ok(convert_offline::ConvertReport {
+        output_path: save_path, page_count: pages, size_bytes: out.len() as u64,
+        method: "pure-rust-openxml".into(), message: format!("已导出 {kind} 格式"),
+    })
+}
+
+#[tauri::command]
+async fn convert_files_batch(paths: Vec<String>, out_dir: String, prefer_pure: Option<bool>) -> Result<convert_offline::BatchConvertReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(convert_offline::convert_batch(&paths, &out_dir, prefer_pure.unwrap_or(false)))
+    }).await.map_err(|e| format!("批量转换任务线程错误: {e}"))?
+}
+
+#[tauri::command]
+async fn images_to_pdf_cmd(paths: Vec<String>, save_path: String, fit_a4: bool) -> Result<convert_offline::ConvertReport, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<convert_offline::ConvertReport, String> {
+        let mut items = Vec::new();
+        for p in &paths {
+            let b = std::fs::read(p).map_err(|e| format!("读取图片 {p} 失败: {e}"))?;
+            let name = std::path::Path::new(p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            items.push((name, b));
+        }
+        let pdf = pdf_core::convert_v2::images_to_pdf(&items, fit_a4).map_err(estr)?;
+        let pages = pdf_core::load(&pdf).map_err(estr)?.get_pages().len();
+        std::fs::write(&save_path, &pdf).map_err(estr)?;
+        Ok(convert_offline::ConvertReport {
+            output_path: save_path, page_count: pages, size_bytes: pdf.len() as u64,
+            method: "pure-rust-image".into(), message: format!("已将 {pages} 张图片合成 PDF"),
+        })
+    }).await.map_err(|e| format!("图片合成任务错误: {e}"))?
+}
+
+#[tauri::command]
+async fn pdf_export_pages_images(state: State<'_, AppState>, doc_id: u64, out_dir: String, format: String, dpi: u32) -> Result<usize, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    tauri::async_runtime::spawn_blocking(move || convert_offline::export_pdf_pages_images(&raw, &out_dir, &format, dpi))
+        .await.map_err(|e| format!("导出页图任务错误: {e}"))?
+}
+
+#[tauri::command]
+async fn html_or_txt_to_pdf(input: String, save_path: String, mode: String) -> Result<convert_offline::ConvertReport, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<convert_offline::ConvertReport, String> {
+        match mode.as_str() {
+            "txt" => {
+                let b = std::fs::read(&input).map_err(|e| format!("读取 TXT 失败: {e}"))?;
+                let pdf = pdf_core::convert_v2::txt_to_pdf(&b, 11.0, 595.28, 841.89).map_err(estr)?;
+                let pages = pdf_core::load(&pdf).map_err(estr)?.get_pages().len();
+                std::fs::write(&save_path, &pdf).map_err(estr)?;
+                Ok(convert_offline::ConvertReport {
+                    output_path: save_path, page_count: pages, size_bytes: pdf.len() as u64,
+                    method: "pure-rust-txt".into(), message: "TXT 已转换为 PDF".into(),
+                })
+            }
+            "html" | "url" => {
+                let is_url = mode == "url";
+                if let Ok(rep) = convert_offline::html_or_url_via_edge(&input, &save_path, is_url, 45) {
+                    return Ok(rep);
+                } else if is_url {
+                    return convert_offline::html_or_url_via_edge(&input, &save_path, true, 45);
+                } else {
+                    // Pure Rust HTML fallback when Edge unavailable
+                    let b = std::fs::read(&input).map_err(|e| format!("读取 HTML 失败: {e}"))?;
+                    let pdf = pdf_core::convert_v2::html_to_text_pdf(&b, 11.0).map_err(estr)?;
+                    let pages = pdf_core::load(&pdf).map_err(estr)?.get_pages().len();
+                    std::fs::write(&save_path, &pdf).map_err(estr)?;
+                    Ok(convert_offline::ConvertReport {
+                        output_path: save_path, page_count: pages, size_bytes: pdf.len() as u64,
+                        method: "pure-rust-html".into(), message: "HTML 已通过纯 Rust 排版转换为 PDF".into(),
+                    })
+                }
+            }
+            _ => Err(format!("不支持的输入模式: {mode}")),
+        }
+    }).await.map_err(|e| format!("网页/文本转换任务错误: {e}"))?
+}
+
+#[tauri::command]
+async fn ofd_convert_cmd(state: State<'_, AppState>, direction: String, input_path: Option<String>, doc_id: Option<u64>, save_path: String) -> Result<convert_offline::ConvertReport, String> {
+    let raw = match (direction.as_str(), input_path, doc_id) {
+        ("ofd_to_pdf", Some(inp), _) => std::fs::read(&inp).map_err(|e| format!("读取 OFD 失败: {e}"))?,
+        ("pdf_to_ofd", _, Some(did)) => doc_bytes(&state, did)?,
+        _ => return Err("OFD 转换参数不完整".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || -> Result<convert_offline::ConvertReport, String> {
+        match direction.as_str() {
+            "ofd_to_pdf" => {
+                let pdf = pdf_core::ofd::ofd_to_pdf(&raw)?;
+                let pages = pdf_core::load(&pdf).map_err(estr)?.get_pages().len();
+                std::fs::write(&save_path, &pdf).map_err(estr)?;
+                Ok(convert_offline::ConvertReport {
+                    output_path: save_path, page_count: pages, size_bytes: pdf.len() as u64,
+                    method: "ofd-to-pdf".into(), message: format!("OFD 已转换为 {pages} 页 PDF"),
+                })
+            }
+            _ => {
+                let ofd = pdf_core::ofd::pdf_to_ofd(&raw)?;
+                // Count pages from OFD Document.xml or original pdf
+                let d = pdf_core::load(&raw).map_err(estr)?;
+                let pages = d.get_pages().len();
+                std::fs::write(&save_path, &ofd).map_err(estr)?;
+                Ok(convert_offline::ConvertReport {
+                    output_path: save_path, page_count: pages, size_bytes: ofd.len() as u64,
+                    method: "pdf-to-ofd".into(), message: format!("PDF 已转换为 GB/T 33190 OFD（{pages} 页）"),
+                })
+            }
+        }
+    }).await.map_err(|e| format!("OFD 转换任务错误: {e}"))?
+}
+
+#[tauri::command]
+fn open_ofd_as_pdf(state: State<AppState>, path: String, password: Option<String>) -> Result<OpenResult, String> {
+    let ofd_bytes = std::fs::read(&path).map_err(|e| format!("读取 OFD 文件失败: {e}"))?;
+    let pdf_bytes = pdf_core::ofd::ofd_to_pdf(&ofd_bytes)?;
+    let id = state.counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let (mut res, entry) = open_bytes_result(id, pdf_bytes, password.as_deref())?;
+    res.info.title = format!("{}（OFD 已转 PDF）", res.info.title);
+    state.docs.lock().unwrap().insert(id, entry);
+    Ok(res)
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -1938,6 +2073,13 @@ fn main() {
             ocr_job_status,
             ocr_cancel_job,
             ocr_job_apply,
+            pdf_export_office,
+            convert_files_batch,
+            images_to_pdf_cmd,
+            pdf_export_pages_images,
+            html_or_txt_to_pdf,
+            ofd_convert_cmd,
+            open_ofd_as_pdf,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -2383,5 +2525,37 @@ mod tests {
         }).unwrap();
         assert!(out_b64.len() > 4);
         assert!(ocr_runtime::ocr_job_status(job_id).is_err(), "completed job cleaned from map after apply");
+    }
+
+    #[test]
+    fn m9_pdfium_page_image_export_and_ofd_open_roundtrip() {
+        if pdfium_dll_path().is_none() { return; }
+        let lines = ["第一章 OFD 与图像导出验证", "第二行中文正文用于页图渲染。"];
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let ef = pdf_core::font_embed::embed_cjk_font(&mut doc, &pdf_core::font_embed::collect_chars(&lines), None).unwrap();
+        let cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, Vec::new()));
+        let pid = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => lopdf::dictionary! {}, "Contents" => lopdf::Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        pdf_core::font_embed::append_text_runs(&mut doc, pid, &ef, &[pdf_core::font_embed::TextRunSpec::plain(lines[0], 56.0, 750.0, 14.0, 0.0)]).unwrap();
+        let pdf_bytes = pdf_core::save_to_bytes(&doc).unwrap();
+
+        let dir = std::env::temp_dir().join(format!("pdfstudio_m9_img_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let n = convert_offline::export_pdf_pages_images(&pdf_bytes, dir.to_str().unwrap(), "png", 120).unwrap();
+        assert_eq!(n, 1);
+        assert!(dir.join("page_001.png").is_file());
+
+        let ofd_bytes = pdf_core::ofd::pdf_to_ofd(&pdf_bytes).unwrap();
+        let back_pdf = pdf_core::ofd::ofd_to_pdf(&ofd_bytes).unwrap();
+        let t = pdf_core::extract_text(&pdf_core::load(&back_pdf).unwrap()).join(" ");
+        assert!(t.contains("OFD"), "OFD->PDF text present: {t}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

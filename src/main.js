@@ -19,6 +19,7 @@ import { initViewModes } from "./modules/viewModes.js";
 import { initPageOrganizer } from "./modules/pageOrganizer.js";
 import { initProCompareMeasure } from "./modules/proCompareMeasure.js";
 import { initProOptimizeOcr } from "./modules/proOptimizeOcr.js";
+import { initConvertStudio } from "./modules/convertStudio.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -394,8 +395,9 @@ window.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------------ document open / render
 async function openPath(path) {
   setStatus("正在打开…");
+  const isOfdFile = typeof path === "string" && /\.ofd$/i.test(path);
   try {
-    let res = await invoke("open_document", { path, password: null });
+    let res = await invoke(isOfdFile ? "open_ofd_as_pdf" : "open_document", { path, password: null });
     S.sourceEncrypted = !!res.source_encrypted;
     S._sessionUnlocked = !!(res.source_encrypted && res.unlocked);
     S.docRev = 0;
@@ -418,7 +420,8 @@ async function openPath(path) {
       }
     }
     S.docId = res.doc_id;
-    S.filePath = path;
+    S.filePath = isOfdFile ? null : path;
+    S._ofdSourcePath = isOfdFile ? path : null;
     S.viewScale = 1.0;
     const info = res.info;
     S.docInfo = info;
@@ -432,7 +435,7 @@ async function openPath(path) {
     markDirty(false);
     recordRecent(path);
     renderRecents();
-    setStatus("已打开 " + path.split(/[\\/]/).pop() + (res.unlocked && res.source_encrypted ? "（已解锁密码保护）" : S.nativeRender ? "（PDFium 渲染）" : "（pdf.js 渲染）"));
+    if (isOfdFile) setStatus("OFD 已离线转换为 PDF 工作副本（请另存为 .pdf 保存，不会覆盖原 OFD）"); else setStatus("已打开 " + path.split(/[\\/]/).pop() + (res.unlocked && res.source_encrypted ? "（已解锁密码保护）" : S.nativeRender ? "（PDFium 渲染）" : "（pdf.js 渲染）"));
     if (res.source_encrypted && res.unlocked && UI.showInfoBar) {
       UI.showInfoBar("已解锁密码保护文档，可正常编辑（保存到原位置将去除原密码；如需重设密码请用「加密保存」）。", { kind: "info" });
     } else if ((info.encrypted || res.source_encrypted) && UI.showInfoBar) {
@@ -458,7 +461,7 @@ initTextLayer({
 async function openFile() {
   const path = await openDialog({
     multiple: false,
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
+    filters: [{ name: "PDF", extensions: ["pdf"] }, { name: "OFD 文档", extensions: ["ofd"] }],
   });
   if (path) await openPath(path);
 }
@@ -1740,6 +1743,7 @@ initViewModes(proPanelCtx);
 initPageOrganizer({ ...proPanelCtx, pickRegion });
 initProCompareMeasure({ ...proPanelCtx, pickRegion });
 initProOptimizeOcr({ ...proPanelCtx, pickRegion });
+initConvertStudio({ ...proPanelCtx, pickRegion });
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
   pushUndo();
@@ -3271,7 +3275,7 @@ function renderDocInfoPanel() {
   const KW = {
     "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
     "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
-    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章", "btn-true-text-edit": "inline edit text 原位 改字 真编辑", "btn-obj-select": "object image shape edit 对象 图片 图形 编辑", "btn-pro-watermark": "watermark advanced 高级 水印 衬底 平铺", "btn-pro-hf": "header footer macro 页眉 页脚 宏", "btn-bates": "bates number 贝茨 编号 法律", "btn-redact-preview": "redact preview 脱敏 预览 标记", "btn-redact-apply": "redact apply sanitize 应用 脱敏 彻底", "btn-form-fill-mode": "form fill interactive 交互 填表 表单 填写", "btn-form-design-mode": "form designer field 表单 设计 字段 创建", "btn-view-hand": "hand pan tool 抓手 平移", "btn-view-spread": "spread facing pages 对开 双页", "btn-view-rot": "rotate view only 旋转 视图", "btn-rulers": "ruler guide 标尺 参考线", "btn-loupe": "loupe magnifier 放大镜 局部", "btn-page-organizer": "page organizer arrange 组织 页面 排列", "btn-merge-multi": "merge multiple files 多文件 合并 书签", "btn-cropbox-pick": "cropbox trim box 裁剪框 框选", "btn-page-size": "resize page size A4 统一 尺寸", "btn-split-spread": "split pages halves 双页 拆分 横向", "btn-pro-measure": "measure length distance 测量 长度 距离", "btn-measure-area": "measure area perimeter 测量 面积 周长", "btn-measure-calib": "scale calibration 比例 校准 测量", "btn-ocr-batch": "ocr batch offline tesseract 全文 识别 离线 文字", "btn-adv-optimize": "optimize compress jpeg dpi 高级 优化 压缩 降采样", "btn-preflight": "preflight pdfa prepress 印前 预检 检查",
+    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章", "btn-true-text-edit": "inline edit text 原位 改字 真编辑", "btn-obj-select": "object image shape edit 对象 图片 图形 编辑", "btn-pro-watermark": "watermark advanced 高级 水印 衬底 平铺", "btn-pro-hf": "header footer macro 页眉 页脚 宏", "btn-bates": "bates number 贝茨 编号 法律", "btn-redact-preview": "redact preview 脱敏 预览 标记", "btn-redact-apply": "redact apply sanitize 应用 脱敏 彻底", "btn-form-fill-mode": "form fill interactive 交互 填表 表单 填写", "btn-form-design-mode": "form designer field 表单 设计 字段 创建", "btn-view-hand": "hand pan tool 抓手 平移", "btn-view-spread": "spread facing pages 对开 双页", "btn-view-rot": "rotate view only 旋转 视图", "btn-rulers": "ruler guide 标尺 参考线", "btn-loupe": "loupe magnifier 放大镜 局部", "btn-page-organizer": "page organizer arrange 组织 页面 排列", "btn-merge-multi": "merge multiple files 多文件 合并 书签", "btn-cropbox-pick": "cropbox trim box 裁剪框 框选", "btn-page-size": "resize page size A4 统一 尺寸", "btn-split-spread": "split pages halves 双页 拆分 横向", "btn-pro-measure": "measure length distance 测量 长度 距离", "btn-measure-area": "measure area perimeter 测量 面积 周长", "btn-measure-calib": "scale calibration 比例 校准 测量", "btn-ocr-batch": "ocr batch offline tesseract 全文 识别 离线 文字", "btn-adv-optimize": "optimize compress jpeg dpi 高级 优化 压缩 降采样", "btn-preflight": "preflight pdfa prepress 印前 预检 检查", "btn-pdf-to-docx": "export word docx 导出 word", "btn-pdf-to-xlsx": "export excel xlsx 导出 excel 表格", "btn-pdf-to-pptx": "export ppt powerpoint pptx 导出 演示 幻灯片", "btn-export-page-images": "export pages images png 导出 页图 图片", "btn-images-to-pdf": "images to pdf 图片 合成 pdf", "btn-to-pdf-from-files": "convert to pdf office batch 文件 转换 pdf", "btn-ofd-convert": "ofd gb33190 互转 转换", "btn-html-txt-to-pdf": "html url txt to pdf 网页 文本 转换",
     "btn-ocr": "ocr shibie", "btn-pdfa": "pdfa archive", "btn-pdfa-check": "pdfa check", "btn-optimize": "optimize compress youhua",
     "btn-compare": "compare duibi", "btn-batch": "batch piliang", "btn-sign": "sign qianshu", "btn-verify": "verify yanshu",
     "btn-redact": "redact tuomin", "btn-zoom-in": "zoom in fangda", "btn-zoom-out": "zoom out suoxiao", "btn-fit": "fit width shi kuan",
