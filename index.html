@@ -150,6 +150,10 @@
           <button data-rmode="full" role="menuitemradio"><svg class="ic"><use href="#i-ribbon"/></svg><span>显示选项卡和命令</span><span class="mi-check"></span></button>
           <div class="sep"></div>
           <button id="btn-toggle-qat" role="menuitemcheckbox"><svg class="ic"><use href="#i-check"/></svg><span>隐藏快速访问工具栏</span></button>
+          <div class="sep"></div>
+          <div class="menu-caption">功能区布局</div>
+          <button data-rlayout="classic" role="menuitemradio"><svg class="ic"><use href="#i-ribbon"/></svg><span>经典功能区</span><span class="mi-check"></span></button>
+          <button data-rlayout="simplified" role="menuitemradio"><svg class="ic"><use href="#i-ribbon"/></svg><span>简化功能区</span><span class="mi-check"></span></button>
         </div>
       </header>
 
@@ -186,6 +190,7 @@
       <!-- ================= Ribbon body ================= -->
       <div id="ribbon-body">
         <button id="btn-ribbon-pin" class="ribbon-pin-btn" title="将功能区固定到顶部 (Ctrl+F1)"><svg class="ic"><use href="#i-pin"/></svg><span>固定功能区</span></button>
+        <div id="simplified-strip" role="toolbar" aria-label="简化功能区"></div>
         <!-- 主页 -->
         <section class="rpanel active" data-panel="home">
           <div class="rgroup">
@@ -524,6 +529,13 @@
       </div>
 
       <!-- ================= Workspace ================= -->
+      <div id="office-infobar" class="hidden" role="status">
+        <svg class="ic ib-ic"><use href="#i-info"/></svg>
+        <span id="ib-text"></span>
+        <button id="ib-action" class="ib-action" type="button" style="display:none"></button>
+        <button id="ib-close" class="ib-close" type="button" title="关闭提示" aria-label="关闭提示"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+
       <div id="workspace">
         <aside id="leftpanel">
           <div class="phead">
@@ -905,6 +917,13 @@
                 </div>
               </div>
               <div class="bs-setting-row">
+                <div><strong>功能区布局</strong><small>经典三行组布局，或 Office 简化单行下拉布局</small></div>
+                <div class="seg-btns">
+                  <button data-rlayout-opt="classic">经典功能区</button>
+                  <button data-rlayout-opt="simplified">简化功能区</button>
+                </div>
+              </div>
+              <div class="bs-setting-row">
                 <div><strong>快速访问工具栏</strong><small>显示在顶部标题栏，右键任意功能区按钮即可添加/移除</small></div>
                 <div class="bs-inline-actions">
                   <button id="opt-customize-qat" class="office-secondary-btn">自定义命令…</button>
@@ -942,10 +961,13 @@
           <button id="modal-close-x" class="modal-x" title="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
         </div>
         <div class="modal-body">
+          <div id="modal-fields" class="modal-fields" style="display:none"></div>
+          <div id="modal-error" class="modal-error" role="alert" style="display:none"></div>
           <textarea id="text-input" rows="2" placeholder="在此输入…"></textarea>
           <div class="modal-hint">Ctrl+Enter 确定 · Esc 取消</div>
         </div>
         <div class="modal-actions">
+          <div id="modal-extra-actions" class="modal-extra-actions"></div>
           <button id="text-cancel" class="office-secondary-btn">取消</button>
           <button id="text-ok" class="office-primary-btn">确定</button>
         </div>
