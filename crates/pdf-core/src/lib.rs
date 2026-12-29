@@ -23,6 +23,7 @@ pub mod encrypt;
 pub mod font_embed;
 pub mod ops;
 pub mod pro;
+pub mod pro_edit;
 pub mod sign;
 pub mod textedit;
 pub mod imgedit;
