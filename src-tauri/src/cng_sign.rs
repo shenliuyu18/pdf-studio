@@ -228,8 +228,11 @@ pub mod imp {
         unsafe {
             let blob = CryptDataBlob { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 };
             // PKCS12_NO_PERSIST_KEY (0x8000) | PKCS12_ALWAYS_CNG_KSP (0x200): ephemeral session key, never persisted to disk key store.
-            let store = PFXImportCertStore(&blob, pw_w.as_mut_ptr(), 0x8200);
-            if store.is_null() { return Err("PFXImportCertStore 导入失败：PFX 密码错误或文件损坏".into()); }
+            let mut store = PFXImportCertStore(&blob, pw_w.as_mut_ptr(), 0x8200);
+            if store.is_null() {
+                store = PFXImportCertStore(&blob, pw_w.as_mut_ptr(), 0x8000);
+            }
+            if store.is_null() { return Err(format!("PFXImportCertStore 导入失败：PFX 密码错误或文件损坏（{}）", std::io::Error::last_os_error())); }
             // Find first certificate (with private key preferred).
             let mut prev: *const CertContext = std::ptr::null();
             loop {

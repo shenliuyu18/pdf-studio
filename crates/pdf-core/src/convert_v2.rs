@@ -299,7 +299,7 @@ fn unzip_entries(bytes: &[u8]) -> crate::Result<BTreeMap<String, Vec<u8>>> {
     for i in 0..za.len().min(5000) {
         let mut f = za.by_index(i).map_err(|e| crate::PdfError::msg(e.to_string()))?;
         if f.is_dir() { continue; }
-        let name = f.name().replace('\\', "/");
+        let name = f.name().map_err(|e| crate::PdfError::msg(e.to_string()))?.replace('\\', "/");
         let mut buf = Vec::new();
         f.take(128 * 1024 * 1024).read_to_end(&mut buf).map_err(|e| crate::PdfError::msg(e.to_string()))?;
         map.insert(name, buf);
