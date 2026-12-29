@@ -8,6 +8,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { initProStateBridge } from "./modules/proStateBridge.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -34,6 +35,12 @@ const S = {
   searchIndex: 0,
   pdfiumReady: false,
   nativeRender: false,
+  docRev: 0,
+  structUndoLen: 0,
+  structRedoLen: 0,
+  sourceEncrypted: false,
+  _sessionUnlocked: false,
+  _renderSeq: 0,
 };
 const UI = {};
 
@@ -378,7 +385,28 @@ window.addEventListener("keydown", (e) => {
 async function openPath(path) {
   setStatus("正在打开…");
   try {
-    const res = await invoke("open_document", { path });
+    let res = await invoke("open_document", { path, password: null });
+    S.sourceEncrypted = !!res.source_encrypted;
+    S._sessionUnlocked = !!(res.source_encrypted && res.unlocked);
+    S.docRev = 0;
+    S.structUndoLen = 0;
+    S.structRedoLen = 0;
+    if (res.source_encrypted === true && !res.unlocked) {
+      let pwTitle = "该 PDF 受密码保护，请输入密码以完整编辑";
+      while (true) {
+        const pw = await openModal({ title: pwTitle, placeholder: "打开密码", value: "" });
+        if (pw === null) break;
+        try {
+          const ures = await invoke("unlock_document", { docId: res.doc_id, password: pw });
+          res = { ...res, base64: ures.base64, info: ures.info, unlocked: true };
+          S._sessionUnlocked = true;
+          break;
+        } catch (err) {
+          pwTitle = `密码错误（${String(err).slice(0, 48)}），请重新输入`;
+          setStatus("密码错误，请重试");
+        }
+      }
+    }
     S.docId = res.doc_id;
     S.filePath = path;
     S.viewScale = 1.0;
@@ -387,15 +415,21 @@ async function openPath(path) {
     try { S.pdfiumReady = await invoke("pdfium_ready"); } catch { S.pdfiumReady = false; }
     S.nativeRender = S.pdfiumReady;
     await loadDocument(res.base64, { reset: true });
+    await syncDocState();
     $("#doc-info").textContent = `${S.numPages} 页${info.title ? " · " + info.title : ""}${
       info.encrypted ? " · 已加密" : ""
     }`;
     markDirty(false);
     recordRecent(path);
     renderRecents();
-    setStatus("已打开 " + path.split(/[\\/]/).pop() + (S.nativeRender ? "（PDFium 渲染）" : "（pdf.js 渲染）"));
-    if (info.encrypted && UI.showInfoBar) UI.showInfoBar("此 PDF 已加密：预览与批注可用，部分结构编辑功能需要先解除密码保护。", { kind: "warn" });
-    else if (UI.hideInfoBar) UI.hideInfoBar();
+    setStatus("已打开 " + path.split(/[\\/]/).pop() + (res.unlocked && res.source_encrypted ? "（已解锁密码保护）" : S.nativeRender ? "（PDFium 渲染）" : "（pdf.js 渲染）"));
+    if (res.source_encrypted && res.unlocked && UI.showInfoBar) {
+      UI.showInfoBar("已解锁密码保护文档，可正常编辑（保存到原位置将去除原密码；如需重设密码请用「加密保存」）。", { kind: "info" });
+    } else if ((info.encrypted || res.source_encrypted) && UI.showInfoBar) {
+      UI.showInfoBar("此 PDF 已加密：预览与批注可用，部分结构编辑功能需要先解除密码保护。", { kind: "warn" });
+    } else if (UI.hideInfoBar) {
+      UI.hideInfoBar();
+    }
   } catch (e) {
     setStatus("打开失败: " + e);
     console.error(e);
@@ -410,19 +444,25 @@ async function openFile() {
   if (path) await openPath(path);
 }
 
-async function loadDocument(base64, { reset = false } = {}) {
-  let pdf;
+async function loadPdfDocBytes(base64) {
   try {
-    pdf = await pdfjsLib.getDocument({ data: b64ToBytes(base64) }).promise;
+    return await pdfjsLib.getDocument({ data: b64ToBytes(base64) }).promise;
   } catch (e) {
     if (e && e.name === "PasswordException") {
       const pw = await openModal({ title: "该 PDF 已加密，请输入打开密码", placeholder: "密码", value: "" });
       if (pw === null) throw e;
-      pdf = await pdfjsLib.getDocument({ data: b64ToBytes(base64), password: pw }).promise;
-    } else {
-      throw e;
+      return await pdfjsLib.getDocument({ data: b64ToBytes(base64), password: pw }).promise;
     }
+    throw e;
   }
+}
+
+async function loadDocument(base64, { reset = false } = {}) {
+  const pdf = await loadPdfDocBytes(base64);
+  return applyLoadedPdf(pdf, { reset });
+}
+
+async function applyLoadedPdf(pdf, { reset = false } = {}) {
   S.pdf = pdf;
   S.numPages = pdf.numPages;
   renderDocInfoPanel();
@@ -434,6 +474,8 @@ async function loadDocument(base64, { reset = false } = {}) {
     S.matches = [];
     $("#search").value = "";
     $("#search-count").textContent = "";
+    S.structUndoLen = 0;
+    S.structRedoLen = 0;
   }
   await renderAll();
   await renderThumbs();
@@ -865,25 +907,62 @@ function pushUndo() {
   S.redoStack = [];
   updateUndoButtons();
 }
-function undo() {
-  if (!S.undoStack.length) return;
-  S.redoStack.push(JSON.stringify(S.annots));
-  S.annots = JSON.parse(S.undoStack.pop());
-  redrawAll();
-  updateUndoButtons();
-  markDirty(true);
+async function undo() {
+  if (S.undoStack.length) {
+    S.redoStack.push(JSON.stringify(S.annots));
+    S.annots = JSON.parse(S.undoStack.pop());
+    redrawAll();
+    updateUndoButtons();
+    markDirty(true);
+    return;
+  }
+  if (S.structUndoLen > 0 && S.docId) {
+    try {
+      const b64 = await invoke("undo_document", { docId: S.docId });
+      await refreshBytes(b64);
+      markDirty(true);
+      setStatus("已撤销上一步文档修改");
+    } catch (e) {
+      setStatus("撤销失败: " + e);
+    }
+  }
 }
-function redo() {
-  if (!S.redoStack.length) return;
-  S.undoStack.push(JSON.stringify(S.annots));
-  S.annots = JSON.parse(S.redoStack.pop());
-  redrawAll();
-  updateUndoButtons();
-  markDirty(true);
+async function redo() {
+  if (S.redoStack.length) {
+    S.undoStack.push(JSON.stringify(S.annots));
+    S.annots = JSON.parse(S.redoStack.pop());
+    redrawAll();
+    updateUndoButtons();
+    markDirty(true);
+    return;
+  }
+  if (S.structRedoLen > 0 && S.docId) {
+    try {
+      const b64 = await invoke("redo_document", { docId: S.docId });
+      await refreshBytes(b64);
+      markDirty(true);
+      setStatus("已重做文档修改");
+    } catch (e) {
+      setStatus("重做失败: " + e);
+    }
+  }
 }
 function updateUndoButtons() {
-  $("#btn-undo").disabled = S.undoStack.length === 0;
-  $("#btn-redo").disabled = S.redoStack.length === 0;
+  $("#btn-undo").disabled = S.undoStack.length === 0 && !(S.structUndoLen > 0);
+  $("#btn-redo").disabled = S.redoStack.length === 0 && !(S.structRedoLen > 0);
+}
+
+async function syncDocState() {
+  if (!S.docId) return;
+  try {
+    const st = await invoke("get_document_state", { docId: S.docId });
+    if (st && typeof st.rev === "number") {
+      S.docRev = st.rev;
+      S.structUndoLen = st.undo_len || 0;
+      S.structRedoLen = st.redo_len || 0;
+      updateUndoButtons();
+    }
+  } catch { /* mock or older backend without state command */ }
 }
 
 function applyToolCursor() {
@@ -902,10 +981,14 @@ function remapAfterDelete(del) {
     .map((a) => ({ ...a, page: a.page > del ? a.page - 1 : a.page }));
 }
 async function refreshBytes(base64) {
+  const seq = ++S._renderSeq;
   const saved = S.annots;
-  await loadDocument(base64, { reset: false });
+  const nextPdf = await loadPdfDocBytes(base64);
+  if (seq !== S._renderSeq) { try { nextPdf.destroy(); } catch {} return; }
+  await applyLoadedPdf(nextPdf, { reset: false });
   S.annots = saved;
   redrawAll();
+  await syncDocState();
   if (S.searchQuery) runSearch(S.searchQuery);
 }
 
@@ -1623,6 +1706,7 @@ $("#btn-merge").onclick = doMerge;
 $("#btn-extract").onclick = doExtract;
 $("#btn-undo").onclick = undo;
 $("#btn-redo").onclick = redo;
+initProStateBridge({ S, setStatus, openConfirmModal, refreshBytes, markDirty, invoke });
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
   pushUndo();
@@ -3149,7 +3233,7 @@ function renderDocInfoPanel() {
   const KW = {
     "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
     "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
-    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami",
+    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密",
     "btn-ocr": "ocr shibie", "btn-pdfa": "pdfa archive", "btn-pdfa-check": "pdfa check", "btn-optimize": "optimize compress youhua",
     "btn-compare": "compare duibi", "btn-batch": "batch piliang", "btn-sign": "sign qianshu", "btn-verify": "verify yanshu",
     "btn-redact": "redact tuomin", "btn-zoom-in": "zoom in fangda", "btn-zoom-out": "zoom out suoxiao", "btn-fit": "fit width shi kuan",
@@ -4150,6 +4234,7 @@ function renderDocInfoPanel() {
     "btn-ocr": "识别当前页文字并生成不可见可搜索文字层。",
     "btn-optimize": "重压缩内容流并清理未引用对象以减小体积。",
     "btn-encrypt-save": "使用 AES-256 设置打开密码与权限密码。",
+    "btn-remove-password": "解除文档的密码与权限保护，生成可自由编辑的未加密版本。",
     "btn-redact": "永久删除区域内的文字并叠加黑框遮盖。",
     "btn-pdfa": "写入 PDF/A 标识与 sRGB OutputIntent 预处理。",
     "btn-pdfa-check": "检查文档的 PDF/A 结构合规项并给出报告。",
