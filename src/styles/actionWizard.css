@@ -1,0 +1,50 @@
+/* M10 Action Wizard modal */
+.awm-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 390;
+  background: rgba(20, 26, 38, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.awm-modal.hidden { display: none !important; }
+.awm-card {
+  width: min(1080px, 96vw);
+  height: min(820px, 90vh);
+  background: var(--surface, #fff);
+  color: var(--text, #1f2328);
+  border-radius: 10px;
+  box-shadow: 0 18px 56px rgba(0,0,0,0.32);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(0,0,0,0.12);
+}
+.awm-head { display: flex; justify-content: space-between; align-items: center; padding: 11px 16px; border-bottom: 1px solid rgba(0,0,0,0.1); font-size: 14px; font-weight: 600; }
+.awm-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.05fr 1fr; }
+.awm-col-left { border-right: 1px solid rgba(0,0,0,0.1); padding: 10px 12px; overflow-y: auto; }
+.awm-col-right { padding: 10px 12px; overflow-y: auto; background: var(--surface-2, #f8f9fb); }
+.awm-toolbar { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 8px; align-items: center; }
+.awm-toolbar select, .awm-inp {
+  border: 1px solid rgba(0,0,0,0.2); border-radius: 4px; padding: 4px 6px; font-size: 12px;
+  background: var(--surface, #fff); color: var(--text, #1f2328);
+}
+.awm-btn { border: 1px solid rgba(0,0,0,0.16); background: var(--surface, #fff); color: var(--text, #1f2328); border-radius: 4px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+.awm-btn.primary { background: #185abd; color: #fff; border-color: #185abd; }
+.awm-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.aw-step-card { border: 1px solid rgba(0,0,0,0.12); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; background: var(--surface, #fff); cursor: pointer; }
+.aw-step-card.selected { border-color: #185abd; box-shadow: 0 0 0 1px rgba(24,90,189,0.2); background: rgba(24,90,189,0.05); }
+.aw-step-card.disabled-step { opacity: 0.55; }
+.aw-step-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; }
+.aw-step-summary { font-size: 11.5px; color: var(--text-2, #666); margin-top: 3px; }
+.aw-param-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 6px; }
+.aw-param-row label { width: 138px; flex-shrink: 0; color: var(--text-2, #444); font-size: 11.5px; }
+.aw-param-row input[type="text"], .aw-param-row input[type="number"], .aw-param-row input[type="password"], .aw-param-row select { flex: 1; min-width: 0; }
+.aw-run-log { margin-top: 8px; border: 1px solid rgba(0,0,0,0.12); border-radius: 5px; background: var(--surface, #fff); padding: 6px; max-height: 170px; overflow-y: auto; font-size: 11.5px; }
+.aw-log-row { padding: 3px 4px; border-bottom: 1px solid rgba(0,0,0,0.04); }
+.aw-log-ok { color: #16803c; }
+.aw-log-err { color: #d92d20; }
+.awm-foot { padding: 9px 16px; border-top: 1px solid rgba(0,0,0,0.1); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.aw-progress-track { height: 7px; background: #e6ebf3; border-radius: 5px; overflow: hidden; margin: 6px 0; }
+.aw-progress-fill { height: 100%; background: #185abd; width: 0%; transition: width 150ms ease; }

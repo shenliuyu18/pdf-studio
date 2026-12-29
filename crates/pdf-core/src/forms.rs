@@ -892,6 +892,7 @@ pub fn add_form_field_v2(doc: &mut Document, spec: &NewFieldSpec) -> Result<Stri
                 "V" => make_pdf_string(&spec.value),
                 "AP" => dictionary! { "N" => Object::Reference(ap) },
             };
+            if !spec.value.is_empty() { d.set("DV", make_pdf_string(&spec.value)); }
             if !spec.tooltip.is_empty() { d.set("TU", make_pdf_string(&spec.tooltip)); }
             doc.add_object(Object::Dictionary(d))
         }

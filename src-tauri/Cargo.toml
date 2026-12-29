@@ -18,6 +18,7 @@ lopdf = "0.48"
 base64 = "0.22"
 pdfium-render = { version = "0.8", features = ["image", "sync"] }
 image = "0.25"
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 crossbeam-channel = "0.5"
 
 [features]

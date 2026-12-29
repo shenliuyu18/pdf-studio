@@ -14,6 +14,9 @@ mod pdfium_engine;
 mod compare_vis;
 mod ocr_runtime;
 mod convert_offline;
+mod action_wizard;
+mod cng_sign;
+mod js_sandbox;
 mod obj_edit;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -350,9 +353,22 @@ struct SaveOpts {
     encrypt: Option<EncryptOptions>,
     #[serde(default)]
     meta: Option<MetaIn>,
+    #[serde(default, alias = "allowSignedRewrite")]
+    allow_signed_rewrite: Option<bool>,
 }
 
 fn build_save_output(bytes: &[u8], opts: &SaveOpts) -> Result<Vec<u8>, String> {
+    // Protect embedded PAdES signatures from silent non-incremental full rewrite.
+    let has_sigs = !pdf_core::pades::verify_pades_signatures(bytes).is_empty();
+    if has_sigs {
+        let unchanged = opts.annots.is_empty() && opts.meta.is_none() && opts.encrypt.is_none();
+        if unchanged && opts.allow_signed_rewrite != Some(true) {
+            return Ok(bytes.to_vec()); // verbatim signed bytes -> signature remains 100% valid
+        }
+        if !unchanged && opts.allow_signed_rewrite != Some(true) {
+            return Err("已保护数字签名：当前文档含有嵌入式 PAdES 数字签名，带修改覆盖保存会使原签名摘要失效。请使用另存为副本，或确认允许签名失效后重签。".into());
+        }
+    }
     let mut doc = pdf_core::load(bytes).map_err(estr)?;
     if !opts.annots.is_empty() {
         if opts.flatten {
@@ -1658,6 +1674,154 @@ fn open_ofd_as_pdf(state: State<AppState>, path: String, password: Option<String
     Ok(res)
 }
 
+
+// ---------------------------------------------------------------- M10: PAdES signatures, JS sandbox, Action Wizard
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PadesSignCommandResult {
+    base64: String,
+    output_path: String,
+    page_count: usize,
+    signer_cn: String,
+    thumbprint: String,
+}
+
+#[tauri::command]
+async fn pdf_pades_sign(state: State<'_, AppState>, doc_id: u64, save_path: Option<String>, req: cng_sign::PadesSignRequest) -> Result<PadesSignCommandResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let (signed_bytes, page_count, signer_cn, thumbprint) = tauri::async_runtime::spawn_blocking(move || -> Result<(Vec<u8>, usize, String, String), String> {
+        let (pdf, info) = cng_sign::sign_pdf_with_cng(&raw, &req)?;
+        let pages = pdf_core::load(&pdf).map_err(|e| e.to_string())?.get_pages().len();
+        Ok((pdf, pages, info.subject_cn, info.thumbprint_sha1))
+    }).await.map_err(|e| format!("PAdES 签名工作线程错误: {e}"))??;
+
+    let out_path_str = save_path.unwrap_or_default();
+    if !out_path_str.is_empty() {
+        std::fs::write(&out_path_str, &signed_bytes).map_err(|e| format!("保存签名 PDF 到磁盘失败: {e}"))?;
+    }
+    let b64 = commit_bytes_return(&state, doc_id, signed_bytes)?;
+    Ok(PadesSignCommandResult { base64: b64, output_path: out_path_str, page_count, signer_cn, thumbprint })
+}
+
+#[tauri::command]
+fn pdf_list_store_certs() -> Result<Vec<cng_sign::StoreCertInfo>, String> {
+    cng_sign::list_my_store_certs()
+}
+
+#[tauri::command]
+fn pdf_gen_self_signed_cert(cn_name: String) -> Result<String, String> {
+    cng_sign::generate_self_signed_cert_cn(&cn_name)
+}
+
+#[tauri::command]
+fn pdf_pades_verify(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::pades::PadesSigVerify>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    Ok(pdf_core::pades::verify_pades_signatures(&raw))
+}
+
+#[tauri::command]
+fn pdf_pades_verify_file(path: String) -> Result<Vec<pdf_core::pades::PadesSigVerify>, String> {
+    let raw = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    Ok(pdf_core::pades::verify_pades_signatures(&raw))
+}
+
+#[tauri::command]
+fn pdf_js_list_scripts(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::pdfjs_extract::PdfJsScript>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::pdfjs_extract::extract_pdf_js_scripts(&doc))
+}
+
+#[tauri::command]
+async fn pdf_js_run(state: State<'_, AppState>, doc_id: u64, code: String, target_field: Option<String>) -> Result<js_sandbox::JsRunResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let fields = pdf_core::forms::list_form_fields(&doc);
+    let mut fmap = serde_json::Map::new();
+    for f in fields {
+        if !f.name.is_empty() {
+            fmap.entry(f.name).or_insert_with(|| serde_json::json!({
+                "value": f.value, "readonly": f.read_only, "required": f.required, "multiline": f.multiline, "kind": f.kind,
+            }));
+        }
+    }
+    let pc = doc.get_pages().len() as u32;
+    let info_title = pdf_core::info(&doc).title;
+    let model = serde_json::json!({
+        "numPages": pc, "fields": fmap, "info": { "Title": info_title },
+    }).to_string();
+    let tf = target_field.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || js_sandbox::run_js_sandbox(&code, &model, pc, &tf, 1500))
+        .await.map_err(|e| format!("JS 沙箱线程错误: {e}"))
+}
+
+#[tauri::command]
+fn pdf_js_apply_field_changes(state: State<AppState>, doc_id: u64, changes: Vec<js_sandbox::JsFieldChange>) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let items: Vec<pdf_core::forms::FieldSetItem> = changes.into_iter().map(|c| pdf_core::forms::FieldSetItem {
+        name: c.name, value: c.value, widget_id: String::new(),
+    }).collect();
+    pdf_core::forms::set_form_values(&mut doc, &items)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+// Action Wizard commands
+#[tauri::command]
+fn aw_catalog() -> Vec<action_wizard::StepCatalogItem> {
+    action_wizard::step_catalog()
+}
+
+#[tauri::command]
+fn aw_plan_save(plan: serde_json::Value, save_path: String) -> Result<(), String> {
+    let mut parsed = action_wizard::parse_plan(&plan)?;
+    action_wizard::scrub_secrets_in_plan(&mut parsed);
+    let txt = serde_json::to_string_pretty(&parsed).map_err(|e| e.to_string())?;
+    std::fs::write(&save_path, txt).map_err(|e| format!("写入动作文件失败: {e}"))
+}
+
+#[tauri::command]
+fn aw_plan_load(path: String) -> Result<serde_json::Value, String> {
+    let txt = std::fs::read_to_string(&path).map_err(|e| format!("读取动作文件失败: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&txt).map_err(|e| format!("动作 JSON 解析失败: {e}"))?;
+    let parsed = action_wizard::parse_plan(&v)?;
+    serde_json::to_value(parsed).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn aw_batch_start(plan: serde_json::Value, files: Vec<String>, out_dir: String, output_suffix: Option<String>, overwrite_original: Option<bool>, runtime_password: Option<String>) -> Result<u64, String> {
+    let parsed = action_wizard::parse_plan(&plan)?;
+    let suffix = output_suffix.unwrap_or_else(|| parsed.output_suffix.clone());
+    action_wizard::start_action_batch(parsed, files, out_dir, suffix, overwrite_original.unwrap_or(false), runtime_password)
+}
+
+#[tauri::command]
+fn aw_batch_status(job_id: u64) -> Result<action_wizard::ActionBatchStatus, String> {
+    action_wizard::get_action_batch_status(job_id)
+}
+
+#[tauri::command]
+fn aw_batch_pause(job_id: u64, paused: bool) -> Result<(), String> {
+    action_wizard::set_batch_pause(job_id, paused)
+}
+
+#[tauri::command]
+fn aw_batch_cancel(job_id: u64) -> Result<(), String> {
+    action_wizard::cancel_batch(job_id)
+}
+
+#[tauri::command]
+fn aw_batch_export_csv(job_id: u64, save_path: String) -> Result<u64, String> {
+    action_wizard::export_batch_csv(job_id, &save_path)
+}
+
+#[tauri::command]
+fn aw_list_folder_files(dir_path: String) -> Result<Vec<String>, String> {
+    action_wizard::list_pdf_files_in_dir(&dir_path)
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -2080,6 +2244,23 @@ fn main() {
             html_or_txt_to_pdf,
             ofd_convert_cmd,
             open_ofd_as_pdf,
+            pdf_pades_sign,
+            pdf_list_store_certs,
+            pdf_gen_self_signed_cert,
+            pdf_pades_verify,
+            pdf_pades_verify_file,
+            pdf_js_list_scripts,
+            pdf_js_run,
+            pdf_js_apply_field_changes,
+            aw_catalog,
+            aw_plan_save,
+            aw_plan_load,
+            aw_batch_start,
+            aw_batch_status,
+            aw_batch_pause,
+            aw_batch_cancel,
+            aw_batch_export_csv,
+            aw_list_folder_files,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -2183,6 +2364,7 @@ mod tests {
     fn m1_build_save_output_idempotent() {
         let plain = m1_sample_pdf();
         let opts = SaveOpts {
+            allow_signed_rewrite: None,
             path: "unused.pdf".into(),
             annots: vec![Annotation {
                 page: 1,
@@ -2556,6 +2738,137 @@ mod tests {
         let back_pdf = pdf_core::ofd::ofd_to_pdf(&ofd_bytes).unwrap();
         let t = pdf_core::extract_text(&pdf_core::load(&back_pdf).unwrap()).join(" ");
         assert!(t.contains("OFD"), "OFD->PDF text present: {t}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m10_pades_signed_pdf_opens_renders_in_pdfium_and_signed_save_guard() {
+        if pdfium_dll_path().is_none() { return; }
+        use lopdf::dictionary;
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let ef = pdf_core::font_embed::embed_cjk_font(&mut doc, &pdf_core::font_embed::collect_chars(&["签名保护测试文档正文"]), None).unwrap();
+        let cid = doc.add_object(lopdf::Stream::new(dictionary! {}, Vec::new()));
+        let pid = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => lopdf::dictionary! {}, "Contents" => lopdf::Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        pdf_core::font_embed::append_text_runs(&mut doc, pid, &ef, &[pdf_core::font_embed::TextRunSpec::plain("签名保护测试文档正文", 56.0, 740.0, 14.0, 0.0)]).unwrap();
+        let orig_pdf = pdf_core::save_to_bytes(&doc).unwrap();
+
+        let cert = include_bytes!("../../crates/pdf-core/assets/test_pades_cert.der");
+        let key = pdf_core::pades::load_rsa_private_key_from_pkcs1_der(include_bytes!("../../crates/pdf-core/assets/test_pades_key.der")).unwrap();
+        let signed = pdf_core::pades::sign_with_rsa_private_key(&orig_pdf, cert, &pdf_core::pades::PadesSignOptions::default(), &key).unwrap().pdf;
+        let _ = std::fs::write("C:/Users/shenliuyu/Documents/Qoder/2026-12-29/ac81db29/ocr-build/unit_signed.pdf", &signed);
+        assert!(pdf_core::pades::verify_pades_signatures(&signed)[0].overall_valid);
+
+        // PDFium opens signed PDF and renders visible signature box with non-white pixels.
+        {
+            let _lk = pdfium_engine::PDFIUM_OP_LOCK.lock().unwrap();
+            let p = pdfium_engine::shared_pdfium().unwrap();
+            let b = p.bindings();
+            let raw = pdfium_engine::RawDoc::open(b, &signed, None).unwrap();
+            let pg = pdfium_engine::RawPage::open(b, raw.h, 0).unwrap();
+            assert_eq!(b.FPDF_GetPageCount(raw.h), 1);
+            // PDFium renders Widget annotation /AP appearances through Form Fill pipeline (FPDF_FFLDraw).
+            let mut ffi_buf = vec![0u8; 1024];
+            ffi_buf[0..4].copy_from_slice(&2u32.to_ne_bytes());
+            let ff = b.FPDFDOC_InitFormFillEnvironment(raw.h, ffi_buf.as_mut_ptr().cast());
+            b.FORM_OnAfterLoadPage(pg.h, ff);
+            let bmp = b.FPDFBitmap_CreateEx(595, 842, 4, std::ptr::null_mut(), 0);
+            b.FPDFBitmap_FillRect(bmp, 0, 0, 595, 842, 0xFFFFFFFF);
+            b.FPDF_RenderPageBitmap(bmp, pg.h, 0, 0, 595, 842, 0, 1);
+            b.FPDF_FFLDraw(ff, bmp, pg.h, 0, 0, 595, 842, 0, 1);
+            let stride = b.FPDFBitmap_GetStride(bmp) as usize;
+            let ptr = b.FPDFBitmap_GetBuffer(bmp) as *const u8;
+            let mut non_white = 0u32;
+            unsafe {
+                // Signature box at rect [36, 30, 230, 54] pt from bottom -> top of image y ~ 842-84 = 758 .. 812
+                for y in 755..815usize {
+                    for x in 38..265usize {
+                        let q = ptr.add(y * stride + x * 4);
+                        if *q < 230 || *q.add(2) < 230 { non_white += 1; }
+                    }
+                }
+            }
+            b.FPDFBitmap_Destroy(bmp);
+            b.FORM_OnBeforeClosePage(pg.h, ff);
+            b.FPDFDOC_ExitFormFillEnvironment(ff);
+            assert!(non_white > 300, "visible signature appearance painted by PDFium FPDF_FFLDraw (non-white px={non_white})");
+        }
+
+        // Signed save guard: unchanged save writes exact bytes preserving signature; modified save blocked without flag.
+        let plain_opts = SaveOpts { path: "unused.pdf".into(), annots: Vec::new(), flatten: false, encrypt: None, meta: None, allow_signed_rewrite: None };
+        let verbatim = build_save_output(&signed, &plain_opts).unwrap();
+        assert_eq!(verbatim, signed, "unchanged signed save writes byte-identical signed PDF");
+        assert!(pdf_core::pades::verify_pades_signatures(&verbatim)[0].overall_valid);
+
+        let mut mod_opts = SaveOpts { path: "unused.pdf".into(), annots: Vec::new(), flatten: false, encrypt: None, meta: Some(MetaIn { title: "改".into(), author: String::new(), subject: String::new(), keywords: String::new() }), allow_signed_rewrite: None };
+        assert!(build_save_output(&signed, &mod_opts).is_err(), "modified save on signed doc blocked without confirmation");
+        mod_opts.allow_signed_rewrite = Some(true);
+        let rewritten = build_save_output(&signed, &mod_opts).unwrap();
+        assert!(rewritten != signed);
+    }
+
+    #[test]
+    fn m10_cng_ephemeral_pfx_signs_pdf_and_leaves_no_persistent_key_or_cert() {
+        let dir = std::env::temp_dir().join(format!("pdfstudio_m10_cng_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let pfx_path = dir.join("ephemeral.pfx");
+        let tp_file = dir.join("tp.txt");
+        let ps_create = format!(
+            "$ErrorActionPreference='Stop'; $pw = ConvertTo-SecureString -String 'CngTest#2026' -Force -AsPlainText; $c = New-SelfSignedCertificate -Subject 'CN=PDFStudio M10 Ephemeral Test' -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy Exportable -KeySpec Signature -KeyLength 2048 -KeyAlgorithm RSA -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(3); Export-PfxCertificate -Cert $c -FilePath '{}' -Password $pw | Out-Null; Set-Content -Path '{}' -Value $c.Thumbprint",
+            pfx_path.to_string_lossy().replace('\'', "''"), tp_file.to_string_lossy().replace('\'', "''")
+        );
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &ps_create]);
+        #[cfg(target_os = "windows")]
+        { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
+        let Ok(out) = cmd.output() else { let _ = std::fs::remove_dir_all(&dir); return; };
+        if !out.status.success() || !tp_file.exists() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let tp = std::fs::read_to_string(&tp_file).unwrap().trim().to_uppercase();
+
+        let orig = {
+            let mut doc = lopdf::Document::new();
+            let pages_id = doc.new_object_id();
+            let cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, b"q 0 0 0 rg 50 700 80 30 re f Q".to_vec()));
+            let pid = doc.add_object(lopdf::dictionary! { "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id), "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()], "Resources" => lopdf::dictionary! {}, "Contents" => lopdf::Object::Reference(cid) });
+            doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+            let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+            doc.trailer.set("Root", cat);
+            pdf_core::save_to_bytes(&doc).unwrap()
+        };
+        let req = cng_sign::PadesSignRequest {
+            source: "pfx".into(), pfx_path: Some(pfx_path.to_string_lossy().into_owned()), password: Some("CngTest#2026".into()),
+            thumbprint: None, signer_name: Some("CNG 测试签署者".into()), reason: None, location: None, contact: None,
+            page: Some(1), rect: None, doc_mdp_p: Some(2),
+        };
+        let sign_res = cng_sign::sign_pdf_with_cng(&orig, &req);
+
+        // Cleanup original store cert and its CNG key container AFTER signing.
+        let ps_cleanup = format!(
+            "$c = Get-Item 'Cert:\\CurrentUser\\My\\{}' -ErrorAction SilentlyContinue; if ($c) {{ $r = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($c); if ($r) {{ & certutil.exe -user -delkey $r.Key.KeyName | Out-Null }}; Remove-Item 'Cert:\\CurrentUser\\My\\{}' -Force -ErrorAction SilentlyContinue }}",
+            tp, tp
+        );
+        let mut ccmd = std::process::Command::new("powershell.exe");
+        ccmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &ps_cleanup]);
+        #[cfg(target_os = "windows")]
+        { use std::os::windows::process::CommandExt; ccmd.creation_flags(0x08000000); }
+        let _ = ccmd.output();
+
+        let (signed_pdf, info) = sign_res.expect("ephemeral PFX CNG signing succeeds");
+        assert_eq!(info.thumbprint_sha1.to_uppercase(), tp);
+        assert!(pdf_core::pades::verify_pades_signatures(&signed_pdf)[0].overall_valid, "CNG PFX signed PAdES signature verifies");
+
+        let certs = cng_sign::list_my_store_certs().unwrap();
+        assert!(!certs.iter().any(|c| c.thumbprint_sha1.to_uppercase() == tp), "test store cert cleaned up");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

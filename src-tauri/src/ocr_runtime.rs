@@ -205,6 +205,42 @@ impl Drop for TempJobDir {
 
 // ---------------------------------------------------------------- Background whole-document OCR jobs
 
+
+/// Synchronous whole-document OCR used by Action Wizard steps (cancellable via AtomicBool; cleans temp files).
+pub fn run_ocr_sync_bytes(bytes: &[u8], lang: &str, dpi: u32, skip_text_pages: bool, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    let dir = bundled_ocr_dir().ok_or_else(|| "未找到内置 OCR 引擎目录".to_string())?;
+    let exe = dir.join("tesseract.exe");
+    let td_dir = dir.join("tessdata");
+    let td_arg = if td_dir.join("chi_sim.traineddata").is_file() { Some(td_dir.as_path()) } else { None };
+    let doc = pdf_core::load(bytes).map_err(|e| format!("OCR 读取 PDF 失败: {e}"))?;
+    let n_pages = doc.get_pages().len();
+    let orig_texts = if skip_text_pages { Some(pdf_core::extract_text(&doc)) } else { None };
+    let tmp_dir = std::env::temp_dir().join(format!("pdfstudio_ocr_sync_{}", std::process::id()));
+    let _guard = TempJobDir(tmp_dir.clone());
+    let cfg = write_tsv_config(&tmp_dir)?;
+    let mut page_words: Vec<(u32, Vec<(String, f32, f32, f32, f32)>)> = Vec::new();
+    for p in 1..=n_pages {
+        if cancel.load(Ordering::Relaxed) { return Err("任务已取消".into()); }
+        if let Some(ref ts) = orig_texts {
+            if ts.get(p - 1).map(|t| t.trim().chars().count() > 12).unwrap_or(false) { continue; }
+        }
+        let (bmp_bytes, iw, ih, pw, ph) = render_page_bmp(bytes, p - 1, dpi)?;
+        let bmp_path = tmp_dir.join(format!("p{}.bmp", p));
+        std::fs::write(&bmp_path, &bmp_bytes).map_err(|e| e.to_string())?;
+        let out_path = tmp_dir.join(format!("p{}.out", p));
+        let res = run_tess_with_cancel(&exe, &bmp_path, &cfg, &out_path, td_arg, lang, cancel);
+        let _ = std::fs::remove_file(&bmp_path);
+        let tsv = res?;
+        let words = parse_tesseract_tsv_words(&tsv, pw, ph, iw, ih, 20.0);
+        page_words.push((p as u32, words));
+    }
+    let mut d = pdf_core::load(bytes).map_err(|e| e.to_string())?;
+    for (p, words) in &page_words {
+        pdf_core::pro::add_ocr_text_layer(&mut d, *p, words).map_err(|e| e.to_string())?;
+    }
+    pdf_core::save_to_bytes(&d).map_err(|e| e.to_string())
+}
+
 struct OcrJobShared {
     status: String, // running | done | cancelled | error
     current_page: u32,

@@ -34,6 +34,8 @@ pub mod opt_v2;
 pub mod ofd;
 pub mod openxml;
 pub mod convert_v2;
+pub mod pades;
+pub mod pdfjs_extract;
 pub mod pro;
 pub mod pro_edit;
 pub mod sign;
