@@ -21,6 +21,7 @@ pub mod xfdf;
 pub mod cmap;
 pub mod encrypt;
 pub mod font_embed;
+pub mod forms;
 pub mod ops;
 pub mod pro;
 pub mod pro_edit;
