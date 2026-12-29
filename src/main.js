@@ -13,6 +13,7 @@ import { initTextLayer } from "./modules/textLayer.js";
 import { initBookmarksPanel } from "./modules/bookmarksPanel.js";
 import { initAnnotReview } from "./modules/annotReview.js";
 import { initProEditTools } from "./modules/proEditTools.js";
+import { initFormStudio } from "./modules/formStudio.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -1728,6 +1729,7 @@ const proPanelCtx = { S, UI, invoke, $, setStatus, openModal, openConfirmModal, 
 initBookmarksPanel(proPanelCtx);
 initAnnotReview(proPanelCtx);
 initProEditTools({ ...proPanelCtx, pickRegion, openDialog, saveDialog });
+initFormStudio(proPanelCtx);
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
   pushUndo();
@@ -3256,7 +3258,7 @@ function renderDocInfoPanel() {
   const KW = {
     "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
     "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
-    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章", "btn-true-text-edit": "inline edit text 原位 改字 真编辑", "btn-obj-select": "object image shape edit 对象 图片 图形 编辑", "btn-pro-watermark": "watermark advanced 高级 水印 衬底 平铺", "btn-pro-hf": "header footer macro 页眉 页脚 宏", "btn-bates": "bates number 贝茨 编号 法律", "btn-redact-preview": "redact preview 脱敏 预览 标记", "btn-redact-apply": "redact apply sanitize 应用 脱敏 彻底",
+    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章", "btn-true-text-edit": "inline edit text 原位 改字 真编辑", "btn-obj-select": "object image shape edit 对象 图片 图形 编辑", "btn-pro-watermark": "watermark advanced 高级 水印 衬底 平铺", "btn-pro-hf": "header footer macro 页眉 页脚 宏", "btn-bates": "bates number 贝茨 编号 法律", "btn-redact-preview": "redact preview 脱敏 预览 标记", "btn-redact-apply": "redact apply sanitize 应用 脱敏 彻底", "btn-form-fill-mode": "form fill interactive 交互 填表 表单 填写", "btn-form-design-mode": "form designer field 表单 设计 字段 创建",
     "btn-ocr": "ocr shibie", "btn-pdfa": "pdfa archive", "btn-pdfa-check": "pdfa check", "btn-optimize": "optimize compress youhua",
     "btn-compare": "compare duibi", "btn-batch": "batch piliang", "btn-sign": "sign qianshu", "btn-verify": "verify yanshu",
     "btn-redact": "redact tuomin", "btn-zoom-in": "zoom in fangda", "btn-zoom-out": "zoom out suoxiao", "btn-fit": "fit width shi kuan",
