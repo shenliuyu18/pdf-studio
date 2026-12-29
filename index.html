@@ -83,6 +83,10 @@
         <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
         <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
         <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/><path d="M3 8.5h18"/></symbol>
+        <symbol id="i-max" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="1.2"/></symbol>
+        <symbol id="i-restore" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="1.2"/><path d="M16 8V5H5v11h3"/></symbol>
       </defs>
     </svg>
 
@@ -99,6 +103,7 @@
             <button id="btn-qat-open" class="qbtn" title="打开 PDF (Ctrl+O)"><svg class="ic"><use href="#i-open"/></svg></button>
             <button id="btn-qat-print" class="qbtn" title="打印 (Ctrl+P)"><svg class="ic"><use href="#i-print"/></svg></button>
           </div>
+          <button id="qat-dropdown" class="qbtn qat-drop-btn" title="自定义快速访问工具栏" aria-label="自定义快速访问工具栏" aria-expanded="false"><svg class="ic"><use href="#i-chevron"/></svg></button>
           <div class="tb-doc-block">
             <div id="doc-title-main" class="tb-doc-title">PDF Studio</div>
             <div id="doc-info" class="tb-doc">未打开文档</div>
@@ -118,6 +123,19 @@
           <span id="doc-save-state" class="save-state"></span>
           <button id="btn-theme" class="qbtn" title="切换 Office 主题（彩色 / 深灰 / 黑色）"><svg class="ic"><use href="#i-palette"/></svg></button>
           <button id="ribbon-display-btn" class="qbtn ribbon-display-btn" title="功能区显示选项"><svg class="ic"><use href="#i-ribbon"/></svg></button>
+        </div>
+        <div class="win-controls" aria-label="窗口控制">
+          <button id="win-min" class="win-btn" title="最小化" aria-label="最小化"><svg class="ic"><use href="#i-minus"/></svg></button>
+          <button id="win-max" class="win-btn" title="最大化" aria-label="最大化"><svg class="ic"><use id="win-max-use" href="#i-max"/></svg></button>
+          <button id="win-close" class="win-btn win-close" title="关闭 (Alt+F4)" aria-label="关闭窗口"><svg class="ic"><use href="#i-close"/></svg></button>
+        </div>
+        <!-- QAT customization dropdown -->
+        <div id="qat-menu" class="fluent-dropdown" role="menu">
+          <div class="menu-caption">自定义快速访问工具栏</div>
+          <div id="qat-menu-items"></div>
+          <div class="sep"></div>
+          <button id="qat-menu-reset" role="menuitem"><svg class="ic"><use href="#i-undo"/></svg><span>重置快速访问工具栏</span></button>
+          <button id="qat-menu-hide" role="menuitem"><svg class="ic"><use href="#i-panel"/></svg><span>隐藏快速访问工具栏</span></button>
         </div>
         <!-- Ribbon Display Options dropdown -->
         <div id="ribbon-display-menu" class="fluent-dropdown" role="menu">
@@ -523,8 +541,7 @@
       <footer id="statusbar">
         <div class="sb-left">
           <span id="status-text">就绪</span>
-          <span class="sb-sep"></span>
-          <span id="page-label" title="当前页 / 总页数">-</span>
+          <span id="sb-page-group" class="sb-group"><span class="sb-sep"></span><span id="page-label" title="当前页 / 总页数（点击跳转页码）" role="button" tabindex="0">-</span></span>
         </div>
         <div class="sb-right">
           <button id="sb-engine" class="sb-engine" title="当前渲染引擎（点击切换 PDFium / pdf.js）">pdf.js</button>
@@ -556,9 +573,9 @@
             <button class="bs-nav-item" data-bspage="info"><svg class="ic"><use href="#i-info"/></svg><span>信息</span></button>
             <button id="fb-open" class="bs-action"><svg class="ic"><use href="#i-open"/></svg><span>打开</span><kbd>Ctrl+O</kbd></button>
             <button id="fb-save" class="bs-action"><svg class="ic"><use href="#i-save"/></svg><span>保存</span><kbd>Ctrl+S</kbd></button>
-            <button id="fb-saveas" class="bs-action"><svg class="ic"><use href="#i-saveas"/></svg><span>另存为</span><kbd>Ctrl+Shift+S</kbd></button>
+            <button id="fb-saveas" class="bs-nav-item" data-bspage="saveas"><svg class="ic"><use href="#i-saveas"/></svg><span>另存为</span><kbd>Ctrl+Shift+S</kbd></button>
             <div class="bs-sep"></div>
-            <button id="fb-print" class="bs-action"><svg class="ic"><use href="#i-print"/></svg><span>打印</span><kbd>Ctrl+P</kbd></button>
+            <button id="fb-print" class="bs-nav-item" data-bspage="print"><svg class="ic"><use href="#i-print"/></svg><span>打印</span><kbd>Ctrl+P</kbd></button>
             <button class="bs-nav-item" data-bspage="export"><svg class="ic"><use href="#i-export"/></svg><span>导出与转换</span></button>
             <div class="bs-sep"></div>
             <button class="bs-nav-item" data-bspage="options"><svg class="ic"><use href="#i-settings"/></svg><span>选项</span></button>
@@ -630,6 +647,79 @@
             </div>
           </section>
 
+          <!-- 另存为 -->
+          <section class="bs-page" data-bspage="saveas">
+            <h1>另存为</h1>
+            <p class="bs-sub">将当前文档及批注另存为新的 PDF 文件</p>
+            <div class="sa-layout">
+              <div class="bs-card">
+                <h2>保存选项</h2>
+                <label class="pf-label" for="sa-filename">文件名</label>
+                <input id="sa-filename" class="pf-input" type="text" placeholder="document.pdf" />
+                <div class="pf-label">保存位置</div>
+                <div id="sa-location" class="pf-static">此电脑</div>
+                <div class="bs-inline-actions" style="margin-top:8px">
+                  <button id="sa-browse" class="office-secondary-btn"><svg class="ic"><use href="#i-folder"/></svg><span>浏览其他位置…</span></button>
+                </div>
+                <label class="pf-label" for="sa-mode" style="margin-top:14px">批注保存方式</label>
+                <select id="sa-mode" class="pf-input">
+                  <option value="standard">标准注释（可再编辑）</option>
+                  <option value="flatten">烧录（固化到页面）</option>
+                </select>
+                <div class="bs-inline-actions" style="margin-top:20px">
+                  <button id="sa-save-btn" class="office-primary-btn"><svg class="ic"><use href="#i-save"/></svg><span>保存</span></button>
+                  <button id="sa-encrypt-btn" class="office-secondary-btn">加密保存…</button>
+                </div>
+              </div>
+              <div class="bs-card sa-summary-card">
+                <h2>文档摘要</h2>
+                <div id="sa-doc-summary" class="sa-summary-list"></div>
+                <p class="bs-card-desc">提示：按 F12 或 Ctrl+Shift+S 可随时打开此页面；Ctrl+S 直接覆盖保存到当前位置。</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 打印 -->
+          <section class="bs-page" data-bspage="print">
+            <h1>打印</h1>
+            <p class="bs-sub">预览文档、设置页码范围与份数后打印</p>
+            <div class="print-layout">
+              <div class="print-settings-col">
+                <div class="bs-card print-action-card">
+                  <button id="print-now-btn" class="office-primary-btn print-now-btn"><svg class="ic"><use href="#i-print"/></svg><span>打印</span></button>
+                  <label class="pf-label" for="print-copies">份数</label>
+                  <div class="print-copies-row">
+                    <input id="print-copies" class="pf-input" type="number" min="1" max="99" value="1" />
+                    <span class="pf-hint">份</span>
+                  </div>
+                  <div class="pf-label">打印机</div>
+                  <div class="pf-static">系统打印对话框（含 Microsoft Print to PDF）</div>
+                </div>
+                <div class="bs-card">
+                  <h2>设置</h2>
+                  <label class="pf-radio"><input type="radio" name="print-range" value="all" checked /><span>全部页</span></label>
+                  <label class="pf-radio"><input type="radio" name="print-range" value="current" /><span>当前页</span></label>
+                  <label class="pf-radio"><input type="radio" name="print-range" value="custom" /><span>自定义范围</span></label>
+                  <input id="print-custom-range" class="pf-input" type="text" placeholder="例如 1-3, 5" disabled />
+                  <div id="print-summary" class="pf-summary"></div>
+                </div>
+              </div>
+              <div class="bs-card print-preview-card">
+                <div class="print-preview-head">
+                  <strong>预览</strong>
+                  <div class="print-preview-nav">
+                    <button id="print-prev-page" class="office-secondary-btn" title="上一张预览"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                    <span id="print-page-indicator">-</span>
+                    <button id="print-next-page" class="office-secondary-btn" title="下一张预览"><svg class="ic"><use href="#i-chevron"/></svg></button>
+                  </div>
+                </div>
+                <div class="print-sheet-wrap">
+                  <div id="print-preview-sheet" class="print-sheet"><img id="print-preview-img" alt="打印预览" style="display:none" /><span id="print-preview-empty">打开 PDF 后可预览</span></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- 导出与转换 -->
           <section class="bs-page" data-bspage="export">
             <h1>导出与转换</h1>
@@ -686,8 +776,11 @@
                 </div>
               </div>
               <div class="bs-setting-row">
-                <div><strong>快速访问工具栏</strong><small>显示在顶部标题栏，可自定义常用命令</small></div>
-                <button id="opt-toggle-qat" class="office-secondary-btn">显示/隐藏</button>
+                <div><strong>快速访问工具栏</strong><small>显示在顶部标题栏，右键任意功能区按钮即可添加/移除</small></div>
+                <div class="bs-inline-actions">
+                  <button id="opt-customize-qat" class="office-secondary-btn">自定义命令…</button>
+                  <button id="opt-toggle-qat" class="office-secondary-btn">显示/隐藏</button>
+                </div>
               </div>
               <div class="bs-setting-row">
                 <div><strong>界面动效</strong><small>下划线滑动、菜单弹出、后台与功能区过渡（自动尊重系统“减少动态效果”）</small></div>
@@ -701,7 +794,7 @@
                 <div><span>键位提示 KeyTips</span><kbd>Alt</kbd></div>
                 <div><span>折叠 / 展开功能区</span><kbd>Ctrl+F1</kbd></div>
                 <div><span>打开 PDF</span><kbd>Ctrl+O</kbd></div>
-                <div><span>保存 / 另存为</span><kbd>Ctrl+S / Ctrl+Shift+S</kbd></div>
+                <div><span>保存 / 另存为</span><kbd>Ctrl+S / Ctrl+Shift+S / F12</kbd></div>
                 <div><span>打印</span><kbd>Ctrl+P</kbd></div>
                 <div><span>在文档中查找</span><kbd>Ctrl+F</kbd></div>
                 <div><span>关闭菜单 / 退出工具</span><kbd>Esc</kbd></div>
@@ -727,6 +820,21 @@
           <button id="text-cancel" class="office-secondary-btn">取消</button>
           <button id="text-ok" class="office-primary-btn">确定</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ================= Confirm choice modal (Office Fluent) ================= -->
+    <div id="confirm-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="cf-title">
+      <div class="modal-card confirm-card">
+        <div class="modal-head">
+          <div class="modal-title" id="cf-title">确认</div>
+          <button id="cf-close" class="modal-x" title="取消并关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <p id="cf-message" class="cf-message"></p>
+          <div class="modal-hint">Enter 执行高亮按钮 · Esc 取消</div>
+        </div>
+        <div class="modal-actions" id="cf-actions"></div>
       </div>
     </div>
 
