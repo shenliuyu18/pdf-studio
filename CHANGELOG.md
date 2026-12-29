@@ -17,6 +17,7 @@
 - Dependabot 改为按组聚合、限制打开 PR 数；开启漏洞警报与自动安全修复
 
 ### Fixed
+- 修复在 PATH 含 Git Bash `tar` 的 Windows 环境下执行 `npm run fetch:pdfium`（及 `tauri:dev` / `tauri:build`）误用 GNU tar 解析盘符路径而解压失败的问题
 - 缓存 LRU 清理边界更稳健
 
 ## [0.1.0] - 2026-12-29
