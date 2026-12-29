@@ -21,9 +21,9 @@
 - **页级懒加载（虚拟化）**：大文档(>30 页)仅渲染可视区域附近页面，滚动到再渲染，可**视页批量并行**并**滚动预热**，首屏更快
 - **缓存 LRU 清理**：缩略图缓存超过 500 个时按最旧清理（保留约 75%）
 - **PDFium 文本层**：可一键「复制本页文本」（PDFium 精确抽取，CID/CJK 可靠）
-- **体积**：前端主包 ~353KB(gzip ~105KB)，Rust 后端为原生二进制
+- **体积**：前端主包约 383 KB（gzip 约 113 KB），Rust 后端为原生二进制
 
-> 设计取舍：PDF 的**交互式渲染**最成熟轻量的方案是 pdf.js；而**结构解析/重写、加密、压缩、元数据、大纲、表单**等重活正是 Rust 的强项。因此 Rust 作为「文档状态的唯一真相源」，pdf.js 只负责渲染，两者通过 Tauri 命令桥接——既极致轻量，又便于持续扩展。
+> 设计取舍：Rust 作为「文档状态的唯一真相源」负责**结构解析/重写、加密、压缩、元数据、大纲、表单**等重活；前端通过 Tauri 命令桥接，用 PDFium 提供高保真像素渲染与 CJK 文本抽取/检索，用 pdf.js 提供交互式查看、文本层、批注定位与加密密码弹窗——既轻量，又兼顾渲染保真度与持续扩展性。
 
 ---
 
@@ -61,7 +61,7 @@
 - **元数据**：同时写入 Info 字典与 **XMP 元数据包**
 - **书签大纲**：批量写入书签（标题@页码）
 - **表单填充**：按字段名填充 AcroForm 文本字段
-- **OCR 识别**：识别当前页文字，生成**不可见可搜索文字层**（中英文，依赖本机 Tesseract-OCR）
+- **OCR 识别**：识别当前页文字，生成**不可见可搜索文字层**（依赖本机 Tesseract-OCR；自动探测 `chi_sim` 中文语言包，优先用 `chi_sim+eng` 中英文混识，缺失时回退 `eng`）
 - **图片印章**：把 PNG/JPG 图片盖章到页面
 - **PDF 附件**：把任意文件作为 `/EmbeddedFiles` 嵌入 PDF
 - **PDF 包(Portfolio)**：添加 `/Collection` 字典，配合附件形成文件包
@@ -104,7 +104,7 @@ Tauri 窗口 (WebView)
 ```
 pdf-studio/
 ├─ crates/pdf-core/          # ★ Rust 核心引擎（纯库，可独立测试）
-│  ├─ src/{lib,ops,annotate,encrypt,pro}.rs
+│  ├─ src/{lib,ops,annotate,encrypt,pro,sign,textedit,imgedit,shapedit}.rs
 │  ├─ tests/e2e.rs           # 端到端测试
 │  └─ examples/{make_sample,enc_dbg}.rs
 ├─ src-tauri/                # Tauri 外壳（src/main.rs 命令层）
@@ -120,7 +120,8 @@ pdf-studio/
 ## 🚀 快速开始
 
 ### 环境
-- Node.js ≥ 18、npm；Rust 工具链；平台 WebView（Win 自带 WebView2）
+- Windows 10/11、Node.js 20+（与 CI / CONTRIBUTING 一致）、npm、Rust stable（`rustup`）；平台 WebView（Win10/11 自带 WebView2）
+- OCR 为可选能力：需另装 Tesseract-OCR 并加入 `PATH`（应用安装包不捆绑 Tesseract）
 
 ### 开发 / 打包
 ```powershell
@@ -136,7 +137,10 @@ npm run tauri:build      # 打包安装包(NSIS: setup.exe)
 
 ### 测试与校验
 ```powershell
-cargo test -p pdf-core                 # 21 单元 + 1 端到端，全部通过
+cargo test -p pdf-core --all-targets    # pdf-core：45 单元 + 1 端到端
+cargo test -p pdf-studio --bins         # Tauri 侧单元测试（OCR 语言包探测/回退顺序等）
+npm run build                           # 前端构建
+node scripts/check-changelog.mjs        # CHANGELOG 结构校验
 cargo run  -p pdf-core --example make_sample   # 重新生成示例
 # 加密文件独立校验（pdf.js 权威验证）：
 node scripts/verify_enc.mjs 某加密文件.pdf user     # → ok:true
@@ -173,6 +177,8 @@ node scripts/verify_enc.mjs 某加密文件.pdf wrongpw   # → PasswordExceptio
 | `save_document_ex {docId, opts}` | 保存；`opts = {path, annots, flatten, encrypt?, meta?}` |
 | `startup_file` | 命令行传入的 PDF 路径 |
 
+> 上表为常用命令节选；完整命令（含 PDFium 像素渲染/全文检索、文本/图片/矢量原位编辑、图层、表单域创建、批量处理等）以 `src-tauri/src/main.rs` 中的 `tauri::generate_handler!` 为准。
+
 批注对象（PDF 点坐标，原点左下，y 向上）：
 `{ page, kind:"highlight|rect|ellipse|line|ink|text", color:[r,g,b], opacity, line_width, rect?:[x,y,w,h], line?:[x1,y1,x2,y2], points?:[[x,y]..], text?, pos?:[x,y], font_size? }`
 
@@ -180,23 +186,35 @@ node scripts/verify_enc.mjs 某加密文件.pdf wrongpw   # → PasswordExceptio
 
 ## ✅ 验证情况
 
-- `cargo test -p pdf-core`：**45 个单元测试 + 1 个端到端测试全部通过**（覆盖信息/文本/旋转/删除/重排/抽取/合并/水印/裁剪/优化/插入/拆分/内容级脱敏/表单外观/XMP/大纲/加密/标准批注外观流/图片印章/OCR文字层/PDF-A/签名与篡改检测）。
+- `cargo test -p pdf-core --all-targets`：**45 个单元测试 + 1 个端到端测试全部通过**（覆盖信息/文本/旋转/删除/重排/抽取/合并/水印/裁剪/优化/插入/拆分/内容级脱敏/表单外观/XMP/大纲/加密/标准批注外观流/图片印章/OCR文字层/PDF-A/签名与篡改检测）。
+- `cargo test -p pdf-studio --bins`：Tauri 侧单元测试（OCR 语言包目录选择与回退顺序）通过。
 - 前端 `vite build` 成功。
 - **实际启动应用并用示例 PDF 截图核对**：三行工具栏、缩略图、正文渲染、专业工具栏、页码与状态栏均正常，无报错。
 - **加密文件用 pdf.js 独立验证**：正确密码可解密出正文，错误/无密码均被拒（AES-256 真实有效）。
+- **Git 门禁**：`main` 分支保护强制要求 4 项检查全绿后方可合并（`Rust core tests`、`Frontend build`、`Tauri check (Windows)`、`Validate changelog`），变更日志检查为 fail-closed。
 
-## 📌 已知限制 / 待办（诚实边界）
+## 📌 已知限制（诚实边界）
 
-1. **加密文件导出**已用 pdf.js 权威验证有效；但 lopdf 自身 reader 对 AES-256 文件的“读回”存在往返缺陷，因此应用内**重新打开加密 PDF 依赖 pdf.js（需输入密码）**，且加密文档的“Rust 结构编辑”需先解密后再操作。
-2. **数字签名**采用「自包含 RSA-2048/SHA-256 分离式签名」（`.sig`，离线校验完整性与来源）。**经与用户确认，本版不实现内嵌 `PAdES`（X.509/CMS）签名**；如需 Acrobat「受信签名」绿化，后续可接入 PKCS#12 证书 + PKCS#7/CMS 的 `/Sig`+ByteRange 方案。
-3. **OCR** 依赖本机安装 `Tesseract-OCR`（本环境已安装，默认识别英文 `eng`；中文需额外 `chi_sim` 语言包）。
-4. **PDF/A** 目前是「预处理」（写入 pdfaid 标识 + OutputIntent），**未做字体/ICC 嵌入的严格合规认证**。
-5. 仍需继续完善：图片压缩重采样、**真正的内容级脱敏（删除底层文字而非遮盖）**、表单外观重绘/字段创建、超大文档渲染虚拟化。
+1. **加密文档的编辑链路**：加密文件可用 pdf.js 弹密码预览，导出/加密已验证有效；但应用内 Rust 结构编辑基于 `lopdf` 直接加载未解密字节（`lopdf` 对自产 AES-256 文件读回解密也存在往返缺陷），因此**加密文档做 Rust 结构编辑需先解密**，尚未提供“输入密码后解密进入编辑”的一键链路。
+2. **数字签名非 PAdES**：采用「自包含 RSA-2048/SHA-256 分离式签名」（`.sig`，内嵌公钥，离线校验完整性与签名密钥），**不嵌入 PDF 内部 `/Sig` 字段，也不是 X.509/PAdES 证书链签名**，因此 Acrobat 不会显示“受信签名”标识。如需内嵌证书签名，需接入 PKCS#12 + CMS `/Sig`+ByteRange 方案。
+3. **OCR 外部依赖**：依赖本机安装 Tesseract-OCR 并加入 `PATH`，安装包不捆绑 OCR 程序与语言包。中文识别要求本机 `tessdata` 中同时存在 `chi_sim.traineddata` 和 `eng.traineddata`；探测顺序为：`%LOCALAPPDATA%\PDFStudio\tessdata` → `TESSDATA_PREFIX`（含其下 `tessdata` 子目录）→ `PATH` 中 Tesseract 可执行文件同级及上级 tessdata 目录 → 常见系统安装目录 → Tesseract 默认搜索路径。全部不可用则回退 `eng`。
+4. **PDF/A 非严格合规**：目前只做「预处理」（写 `pdfaid` 标识 + sRGB OutputIntent）与结构自检，**未做字体全量嵌入/ICC 色彩空间等严格认证**，不要把预处理后文件当作已通过 PDF/A 认证的归档件。
+5. **新增文字/外观流的 CJK 限制**：水印、页眉页脚、`edit_text`（覆盖写入）、`add_text_content` 等通过 `pro.rs` 写入的文字流使用内置 Helvetica（WinAnsi）与 ASCII 转义，**非 ASCII/CJK 字符会被替换为 `?`**。中文原文改写请使用 `textedit` 的原位 CID/ToUnicode 编辑路径（依赖原文字体编码覆盖）。
+6. **部分专业工具仍需手输坐标**：编辑文字、白块遮盖、新建表单域等操作目前通过弹窗输入 PDF 点坐标（`x,y,w,h`），尚未改为画布拖拽框选。
+7. **压缩与表单复杂度**：`optimize` 仅做流重压缩（FlateDecode）与未引用对象清理，**不做图片降分辨率/重采样**；表单支持文本域填充（含外观流）与基础文本域/复选框创建，复杂控件（单选组联动、下拉列表等）的创建与外观重绘尚未覆盖。
 
 ## 🗺 路线图
-- v0.3：批注/表单外观重绘、图片印章、页面拖拽排序
-- v0.4：PAdES 数字签名与验签、文档对比
-- v1.0：OCR、PDF/A 合规、批量处理、插件体系
+
+早期 v0.3 / v0.4 / v1.0 中的图片印章、文档对比、OCR、批量处理、内容级脱敏、表单域创建、页级虚拟化等**均已在当前版本落地**，不再作为未来里程碑重复列出。
+
+- **近期候选（v0.2.x）**：
+  - 专业工具改为画布拖拽框选，替代坐标弹窗；
+  - 加密文档“输入密码 → 解密进入 Rust 编辑”闭环；
+  - 新增文字流的中文字体嵌入（替代 Helvetica 非 ASCII 替换为 `?`）；
+  - 图片重采样压缩、`build.yml` 构建产物手动验证与首个 Release 发布。
+- **中长期（视需求与决策调整）**：
+  - 如需 Acrobat 受信签名：实现内嵌 PKCS#12 + CMS `/Sig`+ByteRange（PAdES）签名；
+  - 严格 PDF/A 合规（字体/ICC 嵌入）与插件扩展机制。
 
 ## 📜 许可
 MIT

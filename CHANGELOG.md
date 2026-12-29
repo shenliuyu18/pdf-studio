@@ -17,6 +17,8 @@
 - Dependabot 改为按组聚合、限制打开 PR 数；开启漏洞警报与自动安全修复
 
 ### Fixed
+- OCR 自动探测中文语言包：除应用自定义目录外，新增识别 `TESSDATA_PREFIX`、`PATH` 中 Tesseract 安装目录及常见系统安装目录，并通过 `--tessdata-dir` 优先以 `chi_sim+eng` 中英文混识（失败自动回退默认路径 `chi_sim+eng` 与纯 `eng`），修复本机已装中文包但应用未使用的问题；同时避免并发 OCR 临时文件互相覆盖
+- 同步 README 中过时的测试数量、模块列表、包体积、OCR 说明、已知限制与路线图，并在 Windows Tauri CI 中加入 `pdf-studio` 单元测试执行
 - 修复在 PATH 含 Git Bash `tar` 的 Windows 环境下执行 `npm run fetch:pdfium`（及 `tauri:dev` / `tauri:build`）误用 GNU tar 解析盘符路径而解压失败的问题
 - 收紧变更日志 PR 门禁：基线拉取或差异计算失败时改为失败拦截（fail-closed），并移除 `--depth=1` 浅拉取以避免丢失共同祖先导致三点 diff 误判
 - 清理 Rust 编译警告（冗余 `mut` 与引用上的无效 `.clone()`），恢复零警告构建

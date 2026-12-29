@@ -44,3 +44,5 @@ jobs:
       - run: npm run build
       - name: cargo check (pdf-studio)
         run: cargo check -p pdf-studio
+      - name: cargo test (pdf-studio)
+        run: cargo test -p pdf-studio --bins
