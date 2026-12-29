@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub mod annotate;
+pub mod cmap;
 pub mod encrypt;
+pub mod font_embed;
 pub mod ops;
 pub mod pro;
 pub mod sign;
@@ -137,46 +139,147 @@ pub fn extract_text(doc: &Document) -> Vec<String> {
     out
 }
 
+struct FontDecodeInfo {
+    is_type0: bool,
+    cmap: std::collections::HashMap<u32, String>,
+}
+
+fn resolve_obj<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a Object> {
+    match o {
+        Object::Reference(r) => doc.get_object(*r).ok(),
+        other => Some(other),
+    }
+}
+
+fn page_font_decoders(doc: &Document, page_id: ObjectId) -> std::collections::HashMap<Vec<u8>, FontDecodeInfo> {
+    let mut out = std::collections::HashMap::new();
+    let mut cur = page_id;
+    for _ in 0..64 {
+        if let Ok(Object::Dictionary(d)) = doc.get_object(cur) {
+            if let Ok(res_o) = d.get(b"Resources") {
+                if let Some(res) = resolve_obj(doc, res_o).and_then(|x| x.as_dict().ok()) {
+                    if let Ok(fonts_o) = res.get(b"Font") {
+                        if let Some(fonts) = resolve_obj(doc, fonts_o).and_then(|x| x.as_dict().ok()) {
+                            for (key, val) in fonts.iter() {
+                                let k: Vec<u8> = key.to_vec();
+                                let Some(fd) = resolve_obj(doc, val).and_then(|x| x.as_dict().ok()) else { continue };
+                                let is_type0 = fd.get(b"Subtype").ok().and_then(|x| x.as_name().ok()).map(|n| n == b"Type0").unwrap_or(false)
+                                    || fd.get(b"DescendantFonts").is_ok();
+                                let mut cmap = std::collections::HashMap::new();
+                                if let Ok(tu) = fd.get(b"ToUnicode") {
+                                    if let Some(st) = resolve_obj(doc, tu).and_then(|x| x.as_stream().ok()) {
+                                        if let Ok(raw) = st.decompressed_content() {
+                                            cmap = crate::cmap::parse_tounicode(&raw);
+                                        }
+                                    }
+                                }
+                                out.insert(k, FontDecodeInfo { is_type0, cmap });
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(Object::Reference(pid)) = d.get(b"Parent") {
+                cur = *pid;
+                continue;
+            }
+        }
+        break;
+    }
+    out
+}
+
+fn decode_bytes_for_font(bytes: &[u8], info: Option<&FontDecodeInfo>) -> String {
+    if let Some(info) = info {
+        if info.is_type0 {
+            let mut out = String::new();
+            for pair in bytes.chunks_exact(2) {
+                let code = u16::from_be_bytes([pair[0], pair[1]]) as u32;
+                if let Some(s) = info.cmap.get(&code) {
+                    out.push_str(s);
+                } else if let Some(ch) = char::from_u32(code) {
+                    if !ch.is_control() || code >= 0x20 {
+                        out.push(ch);
+                    }
+                }
+            }
+            if !out.is_empty() || !bytes.is_empty() {
+                return out;
+            }
+        } else if !info.cmap.is_empty() {
+            let mut out = String::new();
+            for &b in bytes {
+                if let Some(s) = info.cmap.get(&(b as u32)) {
+                    out.push_str(s);
+                } else {
+                    out.push(b as char);
+                }
+            }
+            return out;
+        }
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        String::from_utf8_lossy(bytes).to_string()
+    }
+}
+
+fn append_operand_text(o: &Object, fonts: &std::collections::HashMap<Vec<u8>, FontDecodeInfo>, cur_font: &Option<Vec<u8>>, out: &mut String) {
+    match o {
+        Object::String(bytes, _) => {
+            let info = cur_font.as_ref().and_then(|k| fonts.get(k.as_slice()));
+            out.push_str(&decode_bytes_for_font(bytes, info));
+        }
+        Object::Array(arr) => {
+            for item in arr {
+                append_operand_text(item, fonts, cur_font, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn extract_page_text(doc: &Document, page_id: ObjectId) -> String {
     let content = doc.get_page_content(page_id);
     let mut text = String::new();
     if content.is_empty() {
         return text;
     }
+    let fonts = page_font_decoders(doc, page_id);
     if let Ok(operations) = lopdf::content::Content::decode(&content) {
+        let mut cur_font: Option<Vec<u8>> = None;
         for op in operations.operations {
-            if op.operator == "Tj" || op.operator == "TJ" {
-                for operand in &op.operands {
-                    collect_text(operand, &mut text);
+            match op.operator.as_str() {
+                "Tf" => {
+                    if let Some(Object::Name(n)) = op.operands.first() {
+                        cur_font = Some(n.clone());
+                    }
                 }
-            } else if op.operator == "Td" || op.operator == "TD" || op.operator == "T*" {
-                text.push(' ');
+                "Tj" | "TJ" | "'" | "\"" => {
+                    for operand in &op.operands {
+                        append_operand_text(operand, &fonts, &cur_font, &mut text);
+                    }
+                }
+                "Td" | "TD" | "T*" => {
+                    if !text.ends_with(' ') && !text.is_empty() {
+                        text.push(' ');
+                    }
+                }
+                "ET" => {
+                    if !text.ends_with('\n') && !text.is_empty() {
+                        text.push('\n');
+                    }
+                }
+                _ => {}
             }
         }
     }
-    text
-}
-
-fn collect_text(o: &Object, out: &mut String) {
-    match o {
-        Object::String(bytes, _) => {
-            if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-                let u16s: Vec<u16> = bytes[2..]
-                    .chunks_exact(2)
-                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
-                    .collect();
-                out.push_str(&String::from_utf16_lossy(&u16s));
-            } else {
-                out.push_str(&String::from_utf8_lossy(bytes));
-            }
-        }
-        Object::Array(arr) => {
-            for item in arr {
-                collect_text(item, out);
-            }
-        }
-        _ => {}
-    }
+    text.trim_end_matches('\n').to_string()
 }
 
 /// Helper: list page numbers and their object ids.
@@ -222,4 +325,50 @@ pub fn set_metadata(
         dict.set("Keywords", make_pdf_string(keywords));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod extract_tests {
+    use super::*;
+    use crate::font_embed::{self, TextRunSpec};
+    use lopdf::{dictionary, Stream};
+
+    fn doc_with_simple_text() -> Document {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let data = b"BT /F1 12 Tf 50 700 Td (Hello Simple) Tj ET";
+        let sid = doc.add_object(Stream::new(dictionary! {}, data.to_vec()));
+        let pid = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => Object::Reference(font_id) } },
+            "Contents" => Object::Reference(sid),
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::from(pid)], "Count" => 1 }));
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) });
+        doc.trailer.set("Root", cat);
+        doc
+    }
+
+    #[test]
+    fn simple_type1_extraction_unchanged() {
+        let d = doc_with_simple_text();
+        assert!(extract_text(&d)[0].contains("Hello Simple"));
+    }
+
+    #[test]
+    fn cjk_embedded_font_roundtrips_via_extract_text() {
+        let mut d = doc_with_simple_text();
+        let pid = d.get_pages()[&1];
+        let chars = font_embed::collect_chars(&["中文标题 第一章：序言"]);
+        let ef = font_embed::embed_cjk_font(&mut d, &chars, None).unwrap();
+        let mut spec = TextRunSpec::plain("中文标题 第一章：序言", 60.0, 620.0, 18.0, 0.0);
+        spec.text = "中文标题 第一章：序言".into();
+        font_embed::append_text_runs(&mut d, pid, &ef, &[spec]).unwrap();
+        let saved = save_to_bytes(&d).unwrap();
+        let reloaded = load(&saved).unwrap();
+        let t = extract_text(&reloaded)[0].clone();
+        assert!(t.contains("中文标题 第一章：序言"), "extracted: {t}");
+    }
 }
