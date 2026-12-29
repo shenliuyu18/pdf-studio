@@ -199,7 +199,7 @@ node scripts/verify_enc.mjs 某加密文件.pdf wrongpw   # → PasswordExceptio
 2. **数字签名非 PAdES**：采用「自包含 RSA-2048/SHA-256 分离式签名」（`.sig`，内嵌公钥，离线校验完整性与签名密钥），**不嵌入 PDF 内部 `/Sig` 字段，也不是 X.509/PAdES 证书链签名**，因此 Acrobat 不会显示“受信签名”标识。如需内嵌证书签名，需接入 PKCS#12 + CMS `/Sig`+ByteRange 方案。
 3. **OCR 外部依赖**：依赖本机安装 Tesseract-OCR 并加入 `PATH`，安装包不捆绑 OCR 程序与语言包。中文识别要求本机 `tessdata` 中同时存在 `chi_sim.traineddata` 和 `eng.traineddata`；探测顺序为：`%LOCALAPPDATA%\PDFStudio\tessdata` → `TESSDATA_PREFIX`（含其下 `tessdata` 子目录）→ `PATH` 中 Tesseract 可执行文件同级及上级 tessdata 目录 → 常见系统安装目录 → Tesseract 默认搜索路径。全部不可用则回退 `eng`。
 4. **PDF/A 非严格合规**：目前只做「预处理」（写 `pdfaid` 标识 + sRGB OutputIntent）与结构自检，**未做字体全量嵌入/ICC 色彩空间等严格认证**，不要把预处理后文件当作已通过 PDF/A 认证的归档件。
-5. **新增文字/外观流的 CJK 限制**：水印、页眉页脚、`edit_text`（覆盖写入）、`add_text_content` 等通过 `pro.rs` 写入的文字流使用内置 Helvetica（WinAnsi）与 ASCII 转义，**非 ASCII/CJK 字符会被替换为 `?`**。中文原文改写请使用 `textedit` 的原位 CID/ToUnicode 编辑路径（依赖原文字体编码覆盖）。
+5. **中文与 Unicode 文本写入已支持（M2 已解决）**：水印、页眉页脚、新增/覆盖文字、图层文字、文本批注与 OCR 文字层已统一使用内嵌 SIL OFL Noto Sans SC 的按用字二次子集 CID 字体（FontFile2 + ToUnicode），中文不再变 `?` 且可正常复制/检索；支持选择宋体/微软雅黑等系统字体（自动尊重 `fsType` 嵌入限制）与生僻字系统字体回退。`pdf_core::extract_text` 亦已支持 ToUnicode 解码中文。原文真原位内容流改写（非白块遮盖）仍按路线图在 M4 升级。
 6. **专业工具坐标输入方式已升级**：涂黑、裁剪、图片印章、插入文字、可见签名与表单域创建已支持画布拖拽框选/单击点选，其余工具使用多字段表单弹窗（可实时校验并在弹窗内一键切换画布框选）；批量书签与表单填充仍保留按行文本格式输入以便快速批量录入
 7. **压缩与表单复杂度**：`optimize` 仅做流重压缩（FlateDecode）与未引用对象清理，**不做图片降分辨率/重采样**；表单支持文本域填充（含外观流）与基础文本域/复选框创建，复杂控件（单选组联动、下拉列表等）的创建与外观重绘尚未覆盖。
 

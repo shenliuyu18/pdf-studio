@@ -51,6 +51,7 @@ export function initProStateBridge(ctx) {
         structUndoLen: S.structUndoLen || 0,
         structRedoLen: S.structRedoLen || 0,
         annotCount: (S.annots || []).length,
+        matchCount: (S.matches || []).length,
       };
     },
   };

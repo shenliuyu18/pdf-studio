@@ -1,0 +1,71 @@
+.text-select-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+body.select-text-mode .text-select-layer.has-geo {
+  pointer-events: auto;
+  user-select: text;
+  cursor: text;
+}
+
+.text-select-layer .text-line-span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  user-select: text;
+  line-height: 1;
+}
+
+.text-select-layer .text-line-span::selection,
+.text-select-layer ::selection {
+  background: rgba(38, 115, 210, 0.32);
+  color: transparent;
+}
+
+#search-count {
+  cursor: pointer;
+}
+
+.search-results-pop {
+  position: fixed;
+  z-index: 390;
+  width: 280px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--menu-bg, #ffffff);
+  color: var(--text, #1f1f1f);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  padding: 4px;
+  font-size: 12px;
+}
+
+.search-results-pop .srp-head {
+  padding: 6px 8px;
+  font-weight: 600;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  margin-bottom: 4px;
+}
+
+.search-results-pop .srp-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.search-results-pop .srp-item:hover {
+  background: rgba(24, 90, 189, 0.1);
+}
