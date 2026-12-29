@@ -1835,15 +1835,11 @@ fn pdfium_dll_path() -> Option<PathBuf> {
     cands.into_iter().find(|p| p.exists())
 }
 
-fn new_pdfium() -> Result<Pdfium, String> {
-    let path = pdfium_dll_path().ok_or_else(|| "缺少 pdfium.dll（请与程序放在同一目录）".to_string())?;
-    let b = Pdfium::bind_to_library(&path).map_err(|e| e.to_string())?;
-    Ok(Pdfium::new(b))
-}
-
 #[tauri::command]
 fn pdfium_ready() -> bool {
-    new_pdfium().is_ok()
+    // Never construct a temporary Pdfium here: pdfium-render's Pdfium::drop calls FPDF_DestroyLibrary(),
+    // which destroys the process-wide PDFium library shared with render workers and pdfium_engine.
+    pdfium_engine::shared_pdfium().is_ok()
 }
 
 enum RenderJob {
@@ -1924,11 +1920,12 @@ fn render_one(
 }
 
 fn render_worker(rx: crossbeam_channel::Receiver<RenderJob>) {
-    let pdf: Option<&'static Pdfium> = pdfium_dll_path()
-        .and_then(|p| Pdfium::bind_to_library(&p).ok())
-        .map(|b| Box::leak(Box::new(Pdfium::new(b))) as &'static Pdfium);
+    // Use the single process-wide Pdfium instance (no extra FPDF_InitLibrary / leaked duplicate bindings).
+    let pdf: Option<&'static Pdfium> = pdfium_engine::shared_pdfium().ok();
     let mut cache: Option<(u64, u64, PdfDocument<'static>)> = None;
     while let Ok(job) = rx.recv() {
+        // Serialize all PDFium calls across render workers and pdfium_engine (PDFium is not reentrant thread-safe).
+        let _pdf_guard = pdfium_engine::PDFIUM_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         match job {
             RenderJob::Render { doc_id, bytes, page, w, h, reply } => {
                 let out = render_one(pdf, &mut cache, doc_id, &bytes, page, w, h);
@@ -2870,5 +2867,35 @@ mod tests {
         let certs = cng_sign::list_my_store_certs().unwrap();
         assert!(!certs.iter().any(|c| c.thumbprint_sha1.to_uppercase() == tp), "test store cert cleaned up");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m10_regression_pdfium_ready_preserves_singleton_and_render_worker_renders() {
+        if pdfium_dll_path().is_none() { return; }
+        assert!(pdfium_ready() && pdfium_ready() && pdfium_ready(), "repeated pdfium_ready calls must succeed without destroying library");
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, b"q 0 0 0 rg 50 600 120 60 re f Q".to_vec()));
+        let pid = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => lopdf::dictionary! {}, "Contents" => lopdf::Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        let pdf_bytes = pdf_core::save_to_bytes(&doc).unwrap();
+
+        for p in 0..4 {
+            let (rtx, rrx) = std::sync::mpsc::channel();
+            render_tx().send(RenderJob::Render { doc_id: 4242 + p, bytes: pdf_bytes.clone(), page: 0, w: 200, h: 280, reply: rtx }).unwrap();
+            let res = rrx.recv_timeout(std::time::Duration::from_secs(15)).expect("render worker must not hang after pdfium_ready").unwrap();
+            let raw = base64::engine::general_purpose::STANDARD.decode(&res).unwrap();
+            assert!(raw[0] == 0x89 && &raw[1..4] == b"PNG", "rendered output is valid PNG header");
+        }
+        let _lk = pdfium_engine::PDFIUM_OP_LOCK.lock().unwrap();
+        let p = pdfium_engine::shared_pdfium().unwrap();
+        let raw_doc = pdfium_engine::RawDoc::open(p.bindings(), &pdf_bytes, None).unwrap();
+        assert_eq!(p.bindings().FPDF_GetPageCount(raw_doc.h), 1);
     }
 }

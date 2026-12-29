@@ -55,7 +55,7 @@ fn read_ofd_entries(zip_bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, Strin
     let mut map = BTreeMap::new();
     for i in 0..za.len() {
         let f = za.by_index(i).map_err(|e| e.to_string())?;
-        let name = f.name().replace('\\', "/");
+        let name = f.name().map_err(|e| e.to_string())?.replace('\\', "/");
         if name.ends_with('/') { continue; }
         if f.size() > 200 * 1024 * 1024 { return Err(format!("OFD 内部文件 {name} 超过 200MB 安全上限")); }
         let mut data = Vec::new();
@@ -712,8 +712,8 @@ mod tests {
         let ofd_zip = pdf_to_ofd(&pdf1).unwrap();
         // Verify expected OFD zip entries exist.
         let za = ZipArchive::new(Cursor::new(&ofd_zip)).unwrap();
-        let names: Vec<&str> = za.file_names().collect();
-        assert!(names.contains(&"OFD.xml") && names.contains(&"Doc_0/Document.xml") && names.contains(&"Doc_0/Res.xml"), "OFD package entries: {names:?}");
+        let names: Vec<String> = za.file_names().filter_map(|n| n.ok()).map(|c| c.into_owned()).collect();
+        assert!(names.iter().any(|n| n == "OFD.xml") && names.iter().any(|n| n == "Doc_0/Document.xml") && names.iter().any(|n| n == "Doc_0/Res.xml"), "OFD package entries: {names:?}");
 
         let pdf2 = ofd_to_pdf(&ofd_zip).unwrap();
         let d2 = crate::load(&pdf2).unwrap();

@@ -8,6 +8,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **修复打开 PDF 后 PDFium 原生渲染与后续 IPC 卡死的真实运行缺陷**：原 `pdfium_ready` 每次调用 `new_pdfium()` 创建临时 `Pdfium` 并立即 drop，而 `pdfium-render` 的 `Drop` 会调用 `FPDF_DestroyLibrary()` 把进程级共享 PDFium 全局库销毁（mock 测试无法暴露，仅真二进制暴露）；同时多个渲染工作线程各自重复 `Pdfium::new` 且渲染时未持有全局 `PDFIUM_OP_LOCK` 存在并发调用 PDFium 风险。现 `pdfium_ready` 复用进程级单例 `shared_pdfium()`（永不销毁），全部渲染工作线程统一使用同一 `shared_pdfium()` 单例并在处理每个任务期间持有 `PDFIUM_OP_LOCK`（阻塞等待队列时不持锁），附连续 `pdfium_ready` 与渲染池出图回归测试
+
 ### Added
 ### Added
 - 新增 **PAdES B-B 嵌入式数字签名与密码学验签（M10，纯 Rust CMS + Windows CNG 私钥，零 OpenSSL DLL）**：保护页新增「证书数字签名」组——支持 **Windows 证书库 MY 私钥证书**与 **PFX/P12 文件**两种私钥来源，并可一键在证书库生成自签名 RSA-2048 测试证书；PFX 导入使用 `PKCS12_NO_PERSIST_KEY | PKCS12_ALWAYS_CNG_KSP` 临时会话密钥标志**绝不把私钥持久化写入用户密钥存储区**，PFX 密码仅本次内存使用、签名后立即清空。采用经典增量 PDF 追加（固定宽度 `/ByteRange` 原位回填、`/Prev` 指向原 xref、原文件前缀字节零改动、支持多人连续增量签署）+ RFC 5652 CMS `SignedData`（`/SubFilter /ETSI.CAdES.detached`、SHA-256 签名属性集合 DER 排序、`signing-certificate-v2` 证书哈希绑定、`DocMDP` 权限变换引用与权限选择）+ 中文字体子集可见签名外观流 `/AP`（框线、签名者、签署时间与原因），私钥签名直接调用系统 `crypt32.dll`/`ncrypt.dll`（`NCryptSignHash` PKCS#1 v1.5 SHA-256），纯 Rust CMS 组装器在开发阶段通过 **OpenSSL 3.5 `cms -verify` 独立交叉验签**且反向可验 OpenSSL 生成的 CMS。当前内置签名器支持 **RSA 私钥证书**（界面如实说明，ECDSA 证书提示使用外部工具）。「签名验证」支持验证当前文档或外部 PDF 文件，逐签名展示摘要一致性、RSA 签名数学验证、SCV2 证书绑定哈希、签名后增量字节数与篡改判定（篡改任一字节立即检出）
@@ -82,6 +85,10 @@
 - 完善 PDF 阅读键盘交互：修正聚焦在查找框或对话框时按方向键、`+`/`-` 会误触翻页或缩放的问题；`Esc` 按层级关闭菜单、对话框、后台视图或退出批注工具；补齐「图片编辑」按钮此前缺失的 SVG 图标与页面 favicon
 - GitHub Actions 升级到 v7（checkout / setup-node / upload-artifact）
 - Dependabot 改为按组聚合、限制打开 PR 数；开启漏洞警报与自动安全修复
+
+### Security
+- 将 `zip` 依赖升级至 `9.0.5` 以消除依赖安全告警（含 CRITICAL 双头解析差异 GHSA-m665-v7pm-7grj、符号链接目标内存耗尽 GHSA-q7v9-x93c-xqv3 与 AES HMAC 提前 EOF GHSA-8hxf-qr8p-62x4）；适配 ZipFile.name 与 file_names 的新返回签名，保持 OFD 与 Office OpenXML 内存安全读取（从不按归档内路径落盘、路径清洗防穿越、单条目解压大小上限保护）并通过全部 OFD/OpenXML 往返测试
+- PFX 导入优先使用 PKCS12_NO_PERSIST_KEY | PKCS12_ALWAYS_CNG_KSP 临时会话密钥，若特定密钥存储提供程序拒绝强制 CNG 则自动回退到 PKCS12_NO_PERSIST_KEY（仍不持久化私钥），并输出系统错误详情便于排错
 
 ### Fixed
 - 修复旧 `pro::add_form_field` 每次调用覆盖整个 AcroForm `/DR` `/DA` 字体字典、且遇到间接引用 `/Fields` 数组时清空已有字段的缺陷

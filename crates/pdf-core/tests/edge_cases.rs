@@ -459,7 +459,7 @@ fn edge_openxml_pptx_multipage_slide_count_matches_pdf_pages() {
     let pdf = pdf_with_text(&["第1页", "第2页", "第3页"]);
     let pptx = openxml::export_pptx(&pdf).unwrap();
     let za = zip::ZipArchive::new(Cursor::new(pptx)).unwrap();
-    let slide_files = za.file_names().filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml")).count();
+    let slide_files = za.file_names().filter_map(|n| n.ok()).filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml")).count();
     assert_eq!(slide_files, 3, "3 slides for 3-page PDF, got {slide_files}");
 }
 
