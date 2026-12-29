@@ -32,7 +32,7 @@
 ### 预览
 - 打开 PDF（原生对话框 / 命令行 `pdf-studio file.pdf`）
 - 连续滚动、缩略图侧栏、缩放（放大/缩小/适宽）、翻页、状态栏信息
-- 加密 PDF 打开时**弹出密码输入**（pdf.js 解密）
+- 加密 PDF 打开时**弹出密码输入**：支持密码解锁为完整可编辑工作副本、「保护 → 移除密码」一键去密码；取消解锁时仍可用 pdf.js 预览兜底
 
 ### 页面编辑（Rust 核心）
 - 旋转、删除、上移/下移重排
@@ -195,7 +195,7 @@ node scripts/verify_enc.mjs 某加密文件.pdf wrongpw   # → PasswordExceptio
 
 ## 📌 已知限制（诚实边界）
 
-1. **加密文档的编辑链路**：加密文件可用 pdf.js 弹密码预览，导出/加密已验证有效；但应用内 Rust 结构编辑基于 `lopdf` 直接加载未解密字节（`lopdf` 对自产 AES-256 文件读回解密也存在往返缺陷），因此**加密文档做 Rust 结构编辑需先解密**，尚未提供“输入密码后解密进入编辑”的一键链路。
+1. **加密文档保存后的密码策略**：加密 PDF 已支持「输入密码 → PDFium 解密导出无密码工作字节」进入完整编辑链路（M1 已打通）。注意解锁后若直接「保存」覆盖原位置会写出无密码文件（界面 InfoBar 已明确提示）；需保留或重设密码请使用「保护 → 加密保存」。
 2. **数字签名非 PAdES**：采用「自包含 RSA-2048/SHA-256 分离式签名」（`.sig`，内嵌公钥，离线校验完整性与签名密钥），**不嵌入 PDF 内部 `/Sig` 字段，也不是 X.509/PAdES 证书链签名**，因此 Acrobat 不会显示“受信签名”标识。如需内嵌证书签名，需接入 PKCS#12 + CMS `/Sig`+ByteRange 方案。
 3. **OCR 外部依赖**：依赖本机安装 Tesseract-OCR 并加入 `PATH`，安装包不捆绑 OCR 程序与语言包。中文识别要求本机 `tessdata` 中同时存在 `chi_sim.traineddata` 和 `eng.traineddata`；探测顺序为：`%LOCALAPPDATA%\PDFStudio\tessdata` → `TESSDATA_PREFIX`（含其下 `tessdata` 子目录）→ `PATH` 中 Tesseract 可执行文件同级及上级 tessdata 目录 → 常见系统安装目录 → Tesseract 默认搜索路径。全部不可用则回退 `eng`。
 4. **PDF/A 非严格合规**：目前只做「预处理」（写 `pdfaid` 标识 + sRGB OutputIntent）与结构自检，**未做字体全量嵌入/ICC 色彩空间等严格认证**，不要把预处理后文件当作已通过 PDF/A 认证的归档件。
@@ -208,7 +208,7 @@ node scripts/verify_enc.mjs 某加密文件.pdf wrongpw   # → PasswordExceptio
 早期 v0.3 / v0.4 / v1.0 中的图片印章、文档对比、OCR、批量处理、内容级脱敏、表单域创建、页级虚拟化等**均已在当前版本落地**，不再作为未来里程碑重复列出。
 
 - **近期候选（v0.2.x）**：
-  - 加密文档“输入密码 → 解密进入 Rust 编辑”闭环；
+  - 专业级 PDF 编辑器能力矩阵对齐（设计规格见 `docs/superpowers/specs/2026-12-29-pro-pdf-editor-design.md`）：已完成 M1 密码解锁与权威编辑状态地基，持续推进中文 CID 排版、批注审阅、真脱敏、全表单、比较、自包含 OCR、离线 Office/OFD 互转、PAdES 数字签名、PDF JS 沙箱与动作向导；
   - 新增文字流的中文字体嵌入（替代 Helvetica 非 ASCII 替换为 `?`）；
   - 图片重采样压缩、`build.yml` 构建产物手动验证与首个 Release 发布。
 - **中长期（视需求与决策调整）**：
