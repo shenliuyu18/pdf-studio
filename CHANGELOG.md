@@ -9,10 +9,12 @@
 ## [Unreleased]
 
 ### Added
+- 前端界面对齐 Microsoft Office 2024 Fluent 交互：标题栏集成快速访问工具栏（QAT）与居中 `Alt+Q` 命令/文档搜索（支持中英文关键词匹配与键盘上下选择执行）；按 `Alt` 显示 KeyTips 键位提示；功能区支持 `Ctrl+F1`、双击选项卡、右键「功能区显示选项」在完整/仅选项卡/悬停自动隐藏间切换，仅显示选项卡时点击可浮动预览；选中批注工具自动出现「批注格式」上下文选项卡（色板、线宽与透明度预设）；文件后台重构为「开始（最近使用文档与快速操作）/信息/导出与转换/选项」多页视图；新增 Office 2024 彩色、深灰色、黑色与跟随系统主题（可在选项页或标题栏一键循环切换）；升级状态栏视图切换与缩放交互、带图标和快捷键提示的 Fluent 右键菜单及支持 `Ctrl+Enter` 提交的 Fluent 对话框
 - 强制标准变更日志：Keep a Changelog 格式 + CI 校验（`Changelog / Validate changelog`）与 PR 模板必填项
 - 手动 / tag(`v*`) 触发的构建工作流（仅上传 NSIS artifact，不创建 Release）
 
 ### Changed
+- 完善 PDF 阅读键盘交互：修正聚焦在查找框或对话框时按方向键、`+`/`-` 会误触翻页或缩放的问题；`Esc` 按层级关闭菜单、对话框、后台视图或退出批注工具；补齐「图片编辑」按钮此前缺失的 SVG 图标与页面 favicon
 - GitHub Actions 升级到 v7（checkout / setup-node / upload-artifact）
 - Dependabot 改为按组聚合、限制打开 PR 数；开启漏洞警报与自动安全修复
 

@@ -34,6 +34,7 @@ const S = {
   pdfiumReady: false,
   nativeRender: false,
 };
+const UI = {};
 
 let drag = null;
 let inProgress = null;
@@ -59,7 +60,17 @@ function setStatus(t) {
 }
 function markDirty(v) {
   S.dirty = v;
-  document.title = "PDF Studio" + (v ? " •" : "");
+  refreshTitleBar();
+}
+function refreshTitleBar() {
+  const name = S.filePath ? S.filePath.split(/[\\/]/).pop() : "";
+  const main = document.getElementById("doc-title-main");
+  if (main) main.textContent = name ? `${S.dirty ? "• " : ""}${name} - PDF Studio` : "PDF Studio";
+  document.title = name ? `${name}${S.dirty ? " •" : ""} - PDF Studio` : "PDF Studio";
+  const st = document.getElementById("doc-save-state");
+  if (st) st.textContent = S.filePath ? (S.dirty ? "有未保存更改" : "已保存到本地") : "";
+  const sbEng = document.getElementById("sb-engine");
+  if (sbEng) sbEng.textContent = S.nativeRender && S.pdfiumReady ? "PDFium" : "pdf.js";
 }
 
 // ------------------------------------------------------------------ modal
@@ -71,8 +82,9 @@ function openModal({ title, placeholder = "", value = "" }) {
     const ta = $("#text-input");
     ta.value = value;
     ta.placeholder = placeholder;
+    ta.rows = value.includes("\n") || /每行|对比|自检|详情|标题@/.test(title) || value.length > 70 ? 8 : 2;
     $("#text-modal").classList.remove("hidden");
-    ta.focus();
+    requestAnimationFrame(() => { ta.focus(); if (value) ta.select(); });
   });
 }
 $("#text-ok").onclick = () => {
@@ -98,6 +110,7 @@ async function openPath(path) {
     S.filePath = path;
     S.viewScale = 1.0;
     const info = res.info;
+    S.docInfo = info;
     try { S.pdfiumReady = await invoke("pdfium_ready"); } catch { S.pdfiumReady = false; }
     S.nativeRender = S.pdfiumReady;
     await loadDocument(res.base64, { reset: true });
@@ -105,6 +118,8 @@ async function openPath(path) {
       info.encrypted ? " · 已加密" : ""
     }`;
     markDirty(false);
+    recordRecent(path);
+    renderRecents();
     setStatus("已打开 " + path.split(/[\\/]/).pop() + (S.nativeRender ? "（PDFium 渲染）" : "（pdf.js 渲染）"));
   } catch (e) {
     setStatus("打开失败: " + e);
@@ -135,8 +150,7 @@ async function loadDocument(base64, { reset = false } = {}) {
   }
   S.pdf = pdf;
   S.numPages = pdf.numPages;
-  const bsi = document.getElementById("bs-info");
-  if (bsi) bsi.textContent = `${S.numPages} 页` + (S.filePath ? " · " + S.filePath.split(/[\\/]/).pop() : "");
+  renderDocInfoPanel();
   if (reset) {
     S.annots = [];
     S.undoStack = [];
@@ -761,6 +775,8 @@ async function doSave(saveAs) {
     await invoke("save_document_ex", { docId: S.docId, opts: { path, annots: S.annots, flatten } });
     S.filePath = path;
     markDirty(false);
+    recordRecent(path);
+    renderRecents();
     setStatus(
       `已保存 → ${path.split(/[\\/]/).pop()}（${S.annots.length} 条批注 · ${flatten ? "烧录" : "标准注释"}）`
     );
@@ -1328,13 +1344,19 @@ function refreshBookmarks() {
     requestAnimationFrame(rtabInd);
   };
   const bs = document.getElementById("backstage");
-  const openBackstage = () => bs.classList.add("open");
-  const closeBackstage = () => bs.classList.remove("open");
+  const openBackstage = () => { bs.classList.add("open"); document.querySelector(".rtab.file")?.classList.add("open"); };
+  const closeBackstage = () => { bs.classList.remove("open"); document.querySelector(".rtab.file")?.classList.remove("open"); };
+  Object.assign(UI, { activateTab, openBackstage, closeBackstage });
 
   document.querySelectorAll(".rtab").forEach((t) => {
     t.onclick = () => {
       if (t.dataset.tab === "file") openBackstage();
-      else { closeBackstage(); activateTab(t.dataset.tab); }
+      else {
+        closeBackstage();
+        activateTab(t.dataset.tab);
+        if (t.dataset.tab !== "annotfmt") UI.lastMainTab = t.dataset.tab;
+        if (tabsBar.classList.contains("collapsed") && UI.showPeek) UI.showPeek(true);
+      }
     };
   });
   activateTab("home");
@@ -1342,22 +1364,7 @@ function refreshBookmarks() {
   window.addEventListener("resize", () => requestAnimationFrame(rtabInd));
 
   const tabsBar = document.getElementById("ribbon-tabs");
-  let ribbonCollapsed = false;
-  document.getElementById("ribbon-toggle").onclick = () => {
-    const body = document.getElementById("ribbon-body");
-    if (!body) return;
-    body.style.overflow = "hidden";
-    if (!ribbonCollapsed) {
-      body.style.maxHeight = body.scrollHeight + "px";
-      requestAnimationFrame(() => { body.style.maxHeight = "0px"; body.style.opacity = "0"; });
-      ribbonCollapsed = true;
-    } else {
-      body.style.maxHeight = body.scrollHeight + "px";
-      body.style.opacity = "1";
-      ribbonCollapsed = false;
-      setTimeout(() => { if (!ribbonCollapsed) body.style.maxHeight = ""; }, 220);
-    }
-  };
+  document.getElementById("ribbon-toggle").onclick = () => { if (UI.toggleRibbon) UI.toggleRibbon(); };
 
   document.getElementById("fb-close").onclick = closeBackstage;
   document.getElementById("fb-open").onclick = () => { closeBackstage(); openFile(); };
@@ -1367,6 +1374,10 @@ function refreshBookmarks() {
   document.getElementById("fb-export-text").onclick = () => { closeBackstage(); exportText(); };
 
   const switchPanel = (name) => {
+    const lp = document.getElementById("leftpanel");
+    if (lp) lp.classList.remove("closed");
+    const sp = document.getElementById("btn-show-panel");
+    if (sp) sp.style.display = "none";
     document.querySelectorAll(".pnav").forEach((x) => x.classList.toggle("active", x.dataset.panel === name));
     const map = { thumbs: "thumbs", bookmarks: "bookmarks-list", comments: "comments-list" };
     Object.entries(map).forEach(([k, id]) => {
@@ -1395,6 +1406,10 @@ function refreshBookmarks() {
   const setMode = (mode) => {
     S.viewMode = mode;
     q("#viewer").classList.toggle("single", mode === "single");
+    document.getElementById("btn-view-single")?.classList.toggle("active", mode === "single");
+    document.getElementById("btn-view-continuous")?.classList.toggle("active", mode !== "single");
+    document.getElementById("sb-view-single")?.classList.toggle("active", mode === "single");
+    document.getElementById("sb-view-cont")?.classList.toggle("active", mode !== "single");
     if (mode === "single") scrollToPage(S.currentPage);
     updatePageLabel();
   };
@@ -1403,6 +1418,7 @@ function refreshBookmarks() {
   document.getElementById("btn-view-fitpage").onclick = fitPage;
   document.getElementById("btn-view-single-home").onclick = () => setMode("single");
   document.getElementById("btn-view-fitpage-home").onclick = fitPage;
+  Object.assign(UI, { switchPanel, setMode, fitPage });
 
   const zslider = document.getElementById("zoom-slider");
   zslider.addEventListener("input", () => setScale(Number(zslider.value) / 100));
@@ -1673,21 +1689,45 @@ document.getElementById("btn-visiblesign").onclick = async () => {
 
 /* ---- theme / keyboard shortcuts / context menu ---- */
 (function themeShortcutsCtx() {
-  const body = document.body;
-  if (localStorage.getItem("pdfstudio-theme") === "dark") body.classList.add("dark");
-  document.getElementById("btn-theme").onclick = () => {
-    body.classList.toggle("dark");
-    localStorage.setItem("pdfstudio-theme", body.classList.contains("dark") ? "dark" : "light");
-  };
+  applyOfficeTheme(getSavedOfficeTheme());
+  document.getElementById("btn-theme").onclick = () => cycleOfficeTheme();
 
   window.addEventListener("keydown", (e) => {
-    if (S.ribbonNav) return;
     const meta = e.ctrlKey || e.metaKey;
-    if (meta && e.key.toLowerCase() === "o") { e.preventDefault(); openFile(); }
-    else if (meta && e.key.toLowerCase() === "s") { e.preventDefault(); doSave(e.shiftKey); }
-    else if (meta && e.key.toLowerCase() === "p") { e.preventDefault(); printDocument(); }
-    else if (meta && e.key.toLowerCase() === "f") { e.preventDefault(); document.getElementById("search").focus(); }
-    else if (e.key === "+" || e.key === "=") { setScale(S.viewScale * 1.15); }
+    const tag = (document.activeElement && document.activeElement.tagName) || "";
+    const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (document.activeElement && document.activeElement.isContentEditable);
+    const modalOpen = !document.getElementById("text-modal").classList.contains("hidden");
+    const bsOpen = document.getElementById("backstage").classList.contains("open");
+
+    if (meta && e.key === "F1") { e.preventDefault(); if (UI.toggleRibbon) UI.toggleRibbon(); return; }
+    if (meta && e.key.toLowerCase() === "o") { e.preventDefault(); openFile(); return; }
+    if (meta && e.key.toLowerCase() === "s") { e.preventDefault(); doSave(e.shiftKey); return; }
+    if (meta && e.key.toLowerCase() === "p") { e.preventDefault(); printDocument(); return; }
+    if (meta && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      if (UI.ensureFullRibbon) UI.ensureFullRibbon();
+      if (UI.activateTab) UI.activateTab("home");
+      const s = document.getElementById("search");
+      s.focus();
+      s.select();
+      return;
+    }
+
+    if (e.key === "Escape") {
+      if (UI.handleEscape && UI.handleEscape()) { e.preventDefault(); return; }
+      if (modalOpen) { e.preventDefault(); document.getElementById("text-cancel").click(); return; }
+      if (bsOpen) { e.preventDefault(); closeBackstageHelper(); return; }
+      if (S.tool !== "none" || document.querySelector(".textedit-layer")) {
+        e.preventDefault();
+        document.querySelector('#annotbar .tool[data-tool="none"]')?.click();
+        document.querySelectorAll(".textedit-layer").forEach((el) => el.remove());
+        setStatus("已退出编辑工具，返回选择模式");
+      }
+      return;
+    }
+
+    if (inField || modalOpen || bsOpen || e.altKey || meta) return;
+    if (e.key === "+" || e.key === "=") { setScale(S.viewScale * 1.15); }
     else if (e.key === "-") { setScale(S.viewScale / 1.15); }
     else if (e.key === "ArrowRight" || e.key === "PageDown") { if (S.pdf) scrollToPage(Math.min(S.numPages, S.currentPage + 1)); }
     else if (e.key === "ArrowLeft" || e.key === "PageUp") { if (S.pdf) scrollToPage(Math.max(1, S.currentPage - 1)); }
@@ -1695,29 +1735,46 @@ document.getElementById("btn-visiblesign").onclick = async () => {
 
   const menu = document.getElementById("ctxmenu");
   const hideMenu = () => menu.classList.remove("open");
-  document.addEventListener("click", hideMenu);
-  const mkItem = (label, fn) => {
+  document.addEventListener("click", (ev) => { if (!menu.contains(ev.target)) hideMenu(); });
+  window.addEventListener("blur", hideMenu);
+  const mkItem = (label, fn, icon, kbd) => {
     const b = document.createElement("button");
-    b.textContent = label;
+    if (icon) b.innerHTML = `<span class="mi-ic"><svg class="ic"><use href="#i-${icon}"/></svg></span>`;
+    const sp = document.createElement("span");
+    sp.className = "mi-label";
+    sp.textContent = label;
+    b.appendChild(sp);
+    if (kbd) { const k = document.createElement("span"); k.className = "mi-kbd"; k.textContent = kbd; b.appendChild(k); }
     b.onclick = (ev) => { ev.stopPropagation(); hideMenu(); fn(); };
     return b;
+  };
+  const addSep = () => { const s = document.createElement("div"); s.className = "sep"; menu.appendChild(s); };
+  const showMenuAt = (x, y) => {
+    menu.classList.add("open");
+    const mw = menu.offsetWidth || 236;
+    const mh = menu.offsetHeight || 300;
+    menu.style.left = Math.max(6, Math.min(x, window.innerWidth - mw - 8)) + "px";
+    menu.style.top = Math.max(6, Math.min(y, window.innerHeight - mh - 8)) + "px";
   };
   document.getElementById("viewer-wrap").addEventListener("contextmenu", (e) => {
     if (!S.pdf) return;
     e.preventDefault();
     menu.innerHTML = "";
-    menu.appendChild(mkItem("向右旋转 90°", () => doRotate(90)));
-    menu.appendChild(mkItem("向左旋转 90°", () => doRotate(-90)));
-    const s1 = document.createElement("div"); s1.className = "sep"; menu.appendChild(s1);
-    menu.appendChild(mkItem("删除本页", () => doDeletePage()));
-    menu.appendChild(mkItem("提取本页为新文件", () => doExtract()));
-    const s2 = document.createElement("div"); s2.className = "sep"; menu.appendChild(s2);
-    menu.appendChild(mkItem("另存为…", () => doSave(true)));
-    menu.appendChild(mkItem("打印…", () => printDocument()));
-    menu.style.left = e.clientX + "px";
-    menu.style.top = e.clientY + "px";
-    menu.classList.add("open");
+    menu.appendChild(mkItem("选择工具（退出批注模式）", () => document.querySelector('#annotbar .tool[data-tool="none"]')?.click(), "cursor", "Esc"));
+    menu.appendChild(mkItem("高亮批注", () => document.querySelector('#annotbar .tool[data-tool="highlight"]')?.click(), "marker"));
+    menu.appendChild(mkItem("复制本页文本", () => document.getElementById("btn-copytext")?.click(), "text"));
+    addSep();
+    menu.appendChild(mkItem("向右旋转 90°", () => doRotate(90), "rotate-cw"));
+    menu.appendChild(mkItem("向左旋转 90°", () => doRotate(-90), "rotate-ccw"));
+    menu.appendChild(mkItem("删除本页", () => doDeletePage(), "trash"));
+    menu.appendChild(mkItem("提取页面为新 PDF…", () => doExtract(), "export"));
+    addSep();
+    menu.appendChild(mkItem("适应页宽", () => fitWidth(), "fit"));
+    menu.appendChild(mkItem("另存为…", () => doSave(true), "saveas", "Ctrl+Shift+S"));
+    menu.appendChild(mkItem("打印…", () => printDocument(), "print", "Ctrl+P"));
+    showMenuAt(e.clientX, e.clientY);
   });
+  function closeBackstageHelper() { if (UI.closeBackstage) UI.closeBackstage(); else document.getElementById("backstage").classList.remove("open"); }
 })();
 
 /* ---- true text content editing ---- */
@@ -2053,23 +2110,667 @@ document.getElementById("btn-copytext").onclick = async () => {
     if (e.code === "Space") { S._spacePan = false; wrap.classList.remove("pannable"); }
   });
 
-  // Alt ribbon keyboard navigation
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Alt" && !e.ctrlKey && !e.metaKey && !e.repeat) {
-      S.ribbonNav = true;
-      const t = document.querySelector(".rtab");
-      if (t) t.focus();
+  // Arrow-key navigation on ribbon tabs bar (Alt keytips handled by Office 2024 layer)
+  const tabsBar = document.getElementById("ribbon-tabs");
+  tabsBar.addEventListener("keydown", (e) => {
+    const tabs = [...tabsBar.querySelectorAll(".rtab")].filter((t) => t.style.display !== "none");
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); tabs[(idx + 1) % tabs.length].focus(); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); tabs[(idx - 1 + tabs.length) % tabs.length].focus(); }
+  });
+})();
+
+/* ============================================================
+   Microsoft Office 2024 — themes, recent files, backstage pages
+   (Top-level function declarations are hoisted for early callers.)
+   ============================================================ */
+function getSavedOfficeTheme() {
+  const m = localStorage.getItem("pdfstudio-office-theme");
+  if (["colorful", "dark", "black", "system"].includes(m)) return m;
+  return localStorage.getItem("pdfstudio-theme") === "dark" ? "dark" : "colorful";
+}
+function effectiveOfficeTheme(mode) {
+  if (mode === "system") {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "colorful";
+  }
+  return mode;
+}
+function applyOfficeTheme(mode) {
+  const m = ["colorful", "dark", "black", "system"].includes(mode) ? mode : "colorful";
+  const eff = effectiveOfficeTheme(m);
+  document.body.dataset.officeTheme = eff;
+  document.body.classList.toggle("dark", eff !== "colorful");
+  localStorage.setItem("pdfstudio-office-theme", m);
+  localStorage.setItem("pdfstudio-theme", eff === "colorful" ? "light" : "dark");
+  document.querySelectorAll("[data-theme-opt]").forEach((b) => b.classList.toggle("active", b.dataset.themeOpt === m));
+  document.querySelectorAll("[data-theme-chip]").forEach((b) => b.classList.toggle("active", b.dataset.themeChip === eff));
+}
+function cycleOfficeTheme() {
+  const order = ["colorful", "dark", "black"];
+  const cur = document.body.dataset.officeTheme || "colorful";
+  const next = order[(Math.max(0, order.indexOf(cur)) + 1) % order.length];
+  applyOfficeTheme(next);
+  const names = { colorful: "彩色（浅色）", dark: "深灰色", black: "黑色" };
+  setStatus("Office 主题已切换为：" + names[next]);
+}
+
+function getRecent() {
+  try {
+    const arr = JSON.parse(localStorage.getItem("pdfstudio-recent") || "[]");
+    return Array.isArray(arr) ? arr.filter((x) => x && x.path) : [];
+  } catch { return []; }
+}
+function recordRecent(path) {
+  if (!path) return;
+  try {
+    const name = path.split(/[\\/]/).pop();
+    const rest = getRecent().filter((x) => x.path !== path);
+    rest.unshift({ path, name, time: Date.now() });
+    localStorage.setItem("pdfstudio-recent", JSON.stringify(rest.slice(0, 10)));
+  } catch { /* storage full or disabled */ }
+}
+function renderRecents() {
+  const items = getRecent();
+  const fmtTime = (t) => {
+    if (!t) return "";
+    const d = new Date(t);
+    return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  const list = document.getElementById("bs-recent-list");
+  if (list) {
+    list.innerHTML = "";
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "pempty";
+      empty.textContent = "暂无最近打开的文档。点击上方“浏览此电脑”打开你的第一个 PDF。";
+      list.appendChild(empty);
+    } else {
+      items.forEach((it) => {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "recent-item";
+        row.title = it.path;
+        row.innerHTML = '<span class="recent-ic"><svg class="ic"><use href="#i-filepdf"/></svg></span>';
+        const meta = document.createElement("span");
+        meta.className = "recent-meta";
+        const nm = document.createElement("span"); nm.className = "recent-name"; nm.textContent = it.name || it.path.split(/[\\/]/).pop();
+        const pth = document.createElement("span"); pth.className = "recent-path"; pth.textContent = it.path;
+        meta.appendChild(nm); meta.appendChild(pth);
+        const tm = document.createElement("span"); tm.className = "recent-time"; tm.textContent = fmtTime(it.time);
+        row.appendChild(meta); row.appendChild(tm);
+        row.onclick = () => { UI.closeBackstage && UI.closeBackstage(); openPath(it.path); };
+        list.appendChild(row);
+      });
+    }
+  }
+  const chips = document.getElementById("empty-recents");
+  if (chips) {
+    chips.innerHTML = "";
+    items.slice(0, 4).forEach((it) => {
+      const c = document.createElement("button");
+      c.type = "button";
+      c.className = "recent-chip";
+      c.title = it.path;
+      c.innerHTML = '<svg class="ic" style="width:13px;height:13px"><use href="#i-clock"/></svg><span></span>';
+      c.querySelector("span").textContent = it.name || it.path;
+      c.onclick = () => openPath(it.path);
+      chips.appendChild(c);
+    });
+  }
+}
+
+function renderDocInfoPanel() {
+  const box = document.getElementById("bs-info");
+  if (!box) return;
+  box.innerHTML = "";
+  const info = S.docInfo || {};
+  const props = [
+    ["文件名", S.filePath ? S.filePath.split(/[\\/]/).pop() : "未打开文档"],
+    ["位置", S.filePath || "—"],
+    ["页数", S.numPages ? `${S.numPages} 页` : "—"],
+    ["标题", info.title || "（无）"],
+    ["作者", info.author || "（无）"],
+    ["加密状态", S.docId ? (info.encrypted ? "已加密" : "未加密") : "—"],
+  ];
+  const grid = document.createElement("div");
+  grid.className = "info-props";
+  props.forEach(([k, v]) => {
+    const row = document.createElement("div");
+    row.className = "ip-row";
+    const kd = document.createElement("span"); kd.className = "ip-k"; kd.textContent = k;
+    const vd = document.createElement("span"); vd.className = "ip-v"; vd.textContent = String(v);
+    row.appendChild(kd); row.appendChild(vd);
+    grid.appendChild(row);
+  });
+  box.appendChild(grid);
+}
+
+/* ============================================================
+   Office 2024 interaction layer (Alt+Q search, KeyTips, ribbon modes)
+   ============================================================ */
+(function office2024Layer() {
+  const tabsBar = document.getElementById("ribbon-tabs");
+  const ribbonBody = document.getElementById("ribbon-body");
+  const ctxTab = document.getElementById("ctx-tab");
+  let lastMainTab = "home";
+
+  /* ---------- Ribbon display modes & peek ---------- */
+  const setPeek = (on) => {
+    if (!tabsBar.classList.contains("collapsed")) on = false;
+    tabsBar.classList.toggle("peek", on);
+    ribbonBody.style.top = on ? tabsBar.getBoundingClientRect().bottom + "px" : "";
+  };
+  const applyRibbonMode = (mode, persist = true) => {
+    if (!["full", "tabs", "auto"].includes(mode)) mode = "full";
+    UI.ribbonMode = mode;
+    tabsBar.classList.toggle("collapsed", mode !== "full");
+    tabsBar.classList.remove("peek");
+    ribbonBody.style.top = "";
+    document.getElementById("ribbon-toggle").setAttribute("aria-expanded", mode === "full" ? "true" : "false");
+    document.querySelectorAll("#ribbon-display-menu [data-rmode]").forEach((b) => {
+      const on = b.dataset.rmode === mode;
+      b.classList.toggle("active", on);
+      const chk = b.querySelector(".mi-check");
+      if (chk) chk.textContent = on ? "✓" : "";
+    });
+    document.querySelectorAll("[data-rmode-opt]").forEach((b) => b.classList.toggle("active", b.dataset.rmodeOpt === (mode === "full" ? "full" : "tabs")));
+    if (persist) { try { localStorage.setItem("pdfstudio-ribbon-mode", mode); } catch {} }
+  };
+  UI.showPeek = setPeek;
+  UI.toggleRibbon = () => applyRibbonMode(tabsBar.classList.contains("collapsed") ? "full" : "tabs");
+  UI.ensureFullRibbon = () => { if (tabsBar.classList.contains("collapsed")) applyRibbonMode("full"); };
+  document.getElementById("ribbon-toggle").addEventListener("click", () => {});
+
+  applyRibbonMode(localStorage.getItem("pdfstudio-ribbon-mode") || "full", false);
+
+  tabsBar.addEventListener("dblclick", (e) => {
+    if (e.target.closest(".rtab") && e.target.dataset?.tab !== "file" && !e.target.classList.contains("file")) UI.toggleRibbon();
+  });
+  document.getElementById("workspace").addEventListener("mousedown", () => { if (tabsBar.classList.contains("collapsed")) setPeek(false); });
+  ribbonBody.addEventListener("click", (e) => {
+    if (tabsBar.classList.contains("collapsed") && e.target.closest("button.rbig, button.rsm, button.tool")) setPeek(false);
+  });
+
+  // Auto-hide hover preview
+  let autoTimer = null;
+  [tabsBar, ribbonBody].forEach((el) => {
+    el.addEventListener("mouseenter", () => {
+      if (UI.ribbonMode === "auto") { clearTimeout(autoTimer); setPeek(true); }
+    });
+    el.addEventListener("mouseleave", (e) => {
+      if (UI.ribbonMode !== "auto") return;
+      const rt = e.relatedTarget;
+      if (rt && (tabsBar.contains(rt) || ribbonBody.contains(rt))) return;
+      clearTimeout(autoTimer);
+      autoTimer = setTimeout(() => {
+        const modalOpen = !document.getElementById("text-modal").classList.contains("hidden");
+        if (UI.ribbonMode === "auto" && !modalOpen) setPeek(false);
+      }, 420);
+    });
+  });
+
+  /* ---------- Ribbon Display Options menu ---------- */
+  const dMenu = document.getElementById("ribbon-display-menu");
+  const dBtn = document.getElementById("ribbon-display-btn");
+  const openDisplayMenu = (x, y) => {
+    dMenu.classList.add("open");
+    dBtn.classList.add("active");
+    dBtn.setAttribute("aria-expanded", "true");
+    const mw = dMenu.offsetWidth || 240;
+    const mh = dMenu.offsetHeight || 230;
+    dMenu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + "px";
+    dMenu.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + "px";
+  };
+  const closeDisplayMenu = () => { dMenu.classList.remove("open"); dBtn.classList.remove("active"); dBtn.setAttribute("aria-expanded", "false"); };
+  dBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (dMenu.classList.contains("open")) closeDisplayMenu();
+    else { const r = dBtn.getBoundingClientRect(); openDisplayMenu(r.left, r.bottom + 4); }
+  };
+  document.querySelectorAll("#ribbon-display-menu [data-rmode]").forEach((b) => {
+    b.onclick = () => { applyRibbonMode(b.dataset.rmode); closeDisplayMenu(); };
+  });
+  dMenu.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", (e) => { if (!dMenu.contains(e.target) && e.target !== dBtn) closeDisplayMenu(); });
+  [dBtn.parentElement, document.getElementById("titlebar"), tabsBar].forEach((el) => {
+    el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      openDisplayMenu(e.clientX, e.clientY);
+    });
+  });
+
+  /* ---------- Quick Access Toolbar & Left panel ---------- */
+  const setLeftOpen = (open) => {
+    document.getElementById("leftpanel").classList.toggle("closed", !open);
+    document.getElementById("btn-show-panel").style.display = open ? "none" : "flex";
+    try { localStorage.setItem("pdfstudio-left-open", open ? "1" : "0"); } catch {}
+  };
+  document.getElementById("btn-hide-panel").onclick = () => setLeftOpen(false);
+  document.getElementById("btn-show-panel").onclick = () => setLeftOpen(true);
+  document.getElementById("btn-toggle-leftpanel").onclick = () => setLeftOpen(document.getElementById("leftpanel").classList.contains("closed"));
+  if (localStorage.getItem("pdfstudio-left-open") === "0") setLeftOpen(false);
+
+  const setQatHidden = (hidden) => {
+    document.getElementById("qat").classList.toggle("hidden", hidden);
+    const lbl = document.querySelector("#btn-toggle-qat span");
+    if (lbl) lbl.textContent = hidden ? "显示快速访问工具栏" : "隐藏快速访问工具栏";
+    try { localStorage.setItem("pdfstudio-qat-hidden", hidden ? "1" : "0"); } catch {}
+  };
+  document.getElementById("btn-toggle-qat").onclick = () => {
+    const hide = !document.getElementById("qat").classList.contains("hidden");
+    setQatHidden(hide);
+    closeDisplayMenu();
+  };
+  document.getElementById("opt-toggle-qat").onclick = () => setQatHidden(!document.getElementById("qat").classList.contains("hidden"));
+  if (localStorage.getItem("pdfstudio-qat-hidden") === "1") setQatHidden(true);
+
+  document.getElementById("btn-qat-open").onclick = () => openFile();
+  document.getElementById("btn-qat-print").onclick = () => printDocument();
+  document.getElementById("btn-empty-open").onclick = () => openFile();
+  document.getElementById("btn-go-page").onclick = async () => {
+    if (!S.pdf) { setStatus("请先打开 PDF"); return; }
+    const v = await openModal({ title: `跳转到页码（1 - ${S.numPages}）`, placeholder: String(S.currentPage), value: String(S.currentPage) });
+    if (v === null) return;
+    const n = parseInt(v.trim(), 10);
+    if (!isNaN(n)) scrollToPage(Math.max(1, Math.min(S.numPages, n)));
+    else setStatus("页码无效");
+  };
+  document.getElementById("btn-find-prev").onclick = () => { if (S.matches.length) jumpToMatch(S.searchIndex - 1); };
+  document.getElementById("btn-find-next").onclick = () => { if (S.matches.length) jumpToMatch(S.searchIndex + 1); };
+
+  // Status bar view switcher & engine indicator & zoom label
+  document.getElementById("sb-view-single").onclick = () => document.getElementById("btn-view-single").click();
+  document.getElementById("sb-view-cont").onclick = () => document.getElementById("btn-view-continuous").click();
+  document.getElementById("sb-view-fit").onclick = () => document.getElementById("btn-view-fitpage").click();
+  document.getElementById("sb-engine").onclick = () => {
+    document.getElementById("btn-native").click();
+    setTimeout(refreshTitleBar, 0);
+  };
+  document.getElementById("zoom-label").onclick = () => setScale(1.0);
+  document.getElementById("btn-native").addEventListener("click", () => setTimeout(refreshTitleBar, 0));
+  refreshTitleBar();
+
+  /* ---------- Annotation colors, presets & contextual tab ---------- */
+  const colorInput = document.getElementById("annot-color");
+  const ctxColorInput = document.getElementById("ctx-color-input");
+  const widthInput = document.getElementById("annot-width");
+  const opacityInput = document.getElementById("annot-opacity");
+
+  const syncFormatLabels = () => {
+    const rgbHex = colorInput.value.toLowerCase();
+    ctxColorInput.value = colorInput.value;
+    document.getElementById("lbl-annot-width").textContent = widthInput.value;
+    document.getElementById("lbl-annot-opacity").textContent = opacityInput.value + "%";
+    document.querySelectorAll("[data-swatch-color]").forEach((s) => s.classList.toggle("active", s.dataset.swatchColor.toLowerCase() === rgbHex));
+    document.querySelectorAll("[data-width-preset]").forEach((b) => b.classList.toggle("active", Number(b.dataset.widthPreset) === Number(widthInput.value)));
+    document.querySelectorAll("[data-opacity-preset]").forEach((b) => b.classList.toggle("active", Number(b.dataset.opacityPreset) === Number(opacityInput.value)));
+  };
+  [colorInput, widthInput, opacityInput].forEach((el) => el.addEventListener("input", syncFormatLabels));
+  ctxColorInput.addEventListener("input", () => { colorInput.value = ctxColorInput.value; colorInput.dispatchEvent(new Event("input")); });
+  document.querySelectorAll("[data-swatch-color]").forEach((s) => {
+    s.onclick = (e) => { e.stopPropagation(); colorInput.value = s.dataset.swatchColor; colorInput.dispatchEvent(new Event("input")); };
+  });
+  document.querySelectorAll("[data-width-preset]").forEach((b) => {
+    b.onclick = () => { widthInput.value = b.dataset.widthPreset; widthInput.dispatchEvent(new Event("input")); };
+  });
+  document.querySelectorAll("[data-opacity-preset]").forEach((b) => {
+    b.onclick = () => { opacityInput.value = b.dataset.opacityPreset; opacityInput.dispatchEvent(new Event("input")); };
+  });
+  syncFormatLabels();
+
+  const proxyTool = (tool) => {
+    const target = document.querySelector(`#annotbar .tool[data-tool="${tool}"]`);
+    if (target) target.click();
+  };
+  document.querySelectorAll(".js-quick-tool, .js-ctx-tool").forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); proxyTool(b.dataset.tool); };
+  });
+  document.getElementById("btn-exit-tool").onclick = () => { proxyTool("none"); UI.activateTab(lastMainTab); };
+
+  const syncToolState = () => {
+    const active = document.querySelector("#annotbar .tool.active");
+    const tool = active ? active.dataset.tool : "none";
+    document.querySelectorAll(".js-quick-tool, .js-ctx-tool").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+    ctxTab.style.display = tool === "none" ? "none" : "";
+    if (tool !== "none") {
+      // Show contextual tab without hijacking current tab if user stays on comment tools.
+    } else if (document.querySelector('.rtab[data-tab="annotfmt"]').classList.contains("active")) {
+      UI.activateTab(lastMainTab);
+    }
+  };
+  document.querySelectorAll("#annotbar .tool").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (document.querySelector('.rtab[data-tab="annotfmt"]').classList.contains("active")) {
+        // Stay on contextual tab while switching tools inside it.
+      }
+    });
+  });
+  const toolObs = new MutationObserver(syncToolState);
+  document.querySelectorAll("#annotbar .tool").forEach((b) => toolObs.observe(b, { attributes: true, attributeFilter: ["class"] }));
+
+  // Track last main tab for returning after contextual tab closes
+  document.querySelectorAll(".rtab").forEach((t) => {
+    t.addEventListener("click", () => {
+      if (t.dataset.tab !== "file" && t.dataset.tab !== "annotfmt") lastMainTab = t.dataset.tab;
+      closeKeytips();
+      closeCmdPalette();
+    });
+  });
+
+  /* ---------- Backstage pages & proxies ---------- */
+  const showBsPage = (name) => {
+    UI.lastBsPage = name;
+    document.querySelectorAll(".bs-nav-item[data-bspage]").forEach((b) => b.classList.toggle("active", b.dataset.bspage === name));
+    document.querySelectorAll(".bs-page").forEach((p) => p.classList.toggle("active", p.dataset.bspage === name));
+    if (name === "home") renderRecents();
+    if (name === "info") renderDocInfoPanel();
+  };
+  document.querySelectorAll(".bs-nav-item[data-bspage]").forEach((b) => {
+    b.onclick = () => showBsPage(b.dataset.bspage);
+  });
+  document.querySelector(".rtab.file").addEventListener("click", () => showBsPage(UI.lastBsPage || "home"));
+  document.querySelectorAll(".office-theme-foot");
+  document.querySelectorAll("[data-theme-opt]").forEach((b) => { b.onclick = () => applyOfficeTheme(b.dataset.themeOpt); });
+  document.querySelectorAll("[data-theme-chip]").forEach((b) => { b.onclick = () => applyOfficeTheme(b.dataset.themeChip); });
+  document.querySelectorAll("[data-rmode-opt]").forEach((b) => { b.onclick = () => applyRibbonMode(b.dataset.rmodeOpt); });
+
+  document.querySelectorAll("[data-proxy]").forEach((b) => {
+    b.onclick = () => {
+      const sel = b.dataset.proxy;
+      UI.closeBackstage();
+      setTimeout(() => document.querySelector(sel)?.click(), 0);
+    };
+  });
+  const closeAndClick = (targetId) => () => { UI.closeBackstage(); setTimeout(() => document.getElementById(targetId)?.click(), 0); };
+  document.getElementById("bs-open-cta").onclick = () => { UI.closeBackstage(); openFile(); };
+  document.getElementById("bs-pdfa-check").onclick = closeAndClick("btn-pdfa-check");
+  document.getElementById("bs-compare").onclick = closeAndClick("btn-compare");
+  document.getElementById("bs-extract").onclick = closeAndClick("btn-extract");
+  document.getElementById("bs-split").onclick = closeAndClick("btn-split");
+  document.getElementById("bs-ocr").onclick = closeAndClick("btn-ocr");
+  document.getElementById("bs-pdfa").onclick = closeAndClick("btn-pdfa");
+
+  /* ---------- Modal extras ---------- */
+  document.getElementById("modal-close-x").onclick = () => document.getElementById("text-cancel").click();
+  document.getElementById("text-input").addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); document.getElementById("text-ok").click(); }
+  });
+  document.getElementById("text-modal").addEventListener("mousedown", (e) => {
+    if (e.target === document.getElementById("text-modal")) document.getElementById("text-cancel").click();
+  });
+  const modalObs = new MutationObserver(() => {
+    if (!document.getElementById("text-modal").classList.contains("hidden")) { closeCmdPalette(); closeKeytips(); closeDisplayMenu(); }
+  });
+  modalObs.observe(document.getElementById("text-modal"), { attributes: true, attributeFilter: ["class"] });
+
+  /* ---------- Alt+Q Command Search (Tell Me style) ---------- */
+  const cmdInput = document.getElementById("cmd-search");
+  const cmdBox = document.getElementById("cmd-results");
+  const KW = {
+    "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
+    "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
+    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami",
+    "btn-ocr": "ocr shibie", "btn-pdfa": "pdfa archive", "btn-pdfa-check": "pdfa check", "btn-optimize": "optimize compress youhua",
+    "btn-compare": "compare duibi", "btn-batch": "batch piliang", "btn-sign": "sign qianshu", "btn-verify": "verify yanshu",
+    "btn-redact": "redact tuomin", "btn-zoom-in": "zoom in fangda", "btn-zoom-out": "zoom out suoxiao", "btn-fit": "fit width shi kuan",
+    "btn-native": "pdfium engine", "btn-textedit": "text edit wenzi", "btn-reflow": "reflow zhongpai", "btn-meta": "metadata shuxing",
+  };
+  let cmdIndex = null;
+  const buildCmdIndex = () => {
+    if (cmdIndex) return cmdIndex;
+    cmdIndex = [];
+    const seen = new Set();
+    document.querySelectorAll(".rpanel").forEach((sec) => {
+      const tabBtn = document.querySelector(`.rtab[data-tab="${sec.dataset.panel}"]`);
+      if (!tabBtn || sec.dataset.panel === "annotfmt") return;
+      const cat = tabBtn.textContent.trim();
+      sec.querySelectorAll("button.rbig, button.rsm").forEach((btn) => {
+        if (btn.classList.contains("swatch")) return;
+        const label = btn.textContent.trim();
+        if (!label) return;
+        const key = btn.id || sec.dataset.panel + ":" + label;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const use = btn.querySelector("use");
+        const icon = use ? use.getAttribute("href") : "#i-cursor";
+        const kw = KW[btn.id] || "";
+        cmdIndex.push({
+          label, cat: cat, icon, kw, btn,
+          run: () => { closeCmdPalette(); UI.closeBackstage(); btn.click(); },
+        });
+      });
+    });
+    // Tab navigation & backstage pages
+    document.querySelectorAll(".rtab:not(.file)").forEach((t) => {
+      const name = t.dataset.tab;
+      if (name === "annotfmt") return;
+      cmdIndex.push({
+        label: `切换到「${t.textContent.trim()}」选项卡`, cat: "选项卡", icon: "#i-ribbon", kw: "tab switch", isTab: true,
+        run: () => { closeCmdPalette(); UI.closeBackstage(); t.click(); UI.ensureFullRibbon(); },
+      });
+    });
+    const bsPages = [["home", "文件 → 开始"], ["info", "文件 → 信息（文档属性与保护）"], ["export", "文件 → 导出与转换"], ["options", "文件 → 选项（Office 主题与快捷键）"]];
+    bsPages.forEach(([p, label]) => {
+      cmdIndex.push({
+        label, cat: "后台视图", icon: p === "options" ? "#i-settings" : "#i-home", kw: "backstage options theme account", isTab: true,
+        run: () => { closeCmdPalette(); UI.openBackstage(); showBsPage(p); },
+      });
+    });
+    return cmdIndex;
+  };
+
+  let cmdMatches = [];
+  let cmdSel = 0;
+  const closeCmdPalette = () => { cmdBox.classList.remove("open"); cmdMatches = []; cmdSel = 0; };
+  const executeCmd = (i) => {
+    const it = cmdMatches[i];
+    if (!it) return;
+    const rawQuery = cmdInput.value.trim();
+    cmdInput.value = "";
+    cmdInput.blur();
+    closeCmdPalette();
+    it.run(rawQuery);
+  };
+  const renderCmdResults = () => {
+    const q = cmdInput.value.trim().toLowerCase();
+    const all = buildCmdIndex();
+    let items = [];
+    let insertPos = 0;
+    if (!q) {
+      const favIds = ["btn-open", "btn-save-as", "btn-print", "btn-merge", "btn-ocr", "btn-encrypt-save", "btn-watermark", "btn-compare", "btn-batch"];
+      items = favIds.map((id) => all.find((c) => c.btn && c.btn.id === id)).filter(Boolean);
+    } else {
+      const scored = all.map((c) => {
+        const l = c.label.toLowerCase();
+        let s = 0;
+        if (l === q) s = 100;
+        else if (l.startsWith(q)) s = 80;
+        else if (l.includes(q)) s = 60;
+        else if (c.kw.toLowerCase().includes(q)) s = 40;
+        else if (c.cat.toLowerCase().includes(q)) s = 30;
+        return { c, s };
+      }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
+      const strong = scored.filter((x) => x.s >= 50).map((x) => x.c);
+      const weak = scored.filter((x) => x.s < 50).map((x) => x.c);
+      items = [...strong.slice(0, 8), ...weak.slice(0, 4)];
+      insertPos = Math.min(strong.length, 3);
+    }
+    if (q && S.pdf) {
+      const docItem = {
+        label: `在文档中查找“${cmdInput.value.trim()}”`, cat: "全文检索", icon: "#i-search", isSearch: true,
+        run: (rawQuery) => {
+          closeCmdPalette();
+          if (tabsBar.classList.contains("collapsed")) UI.ensureFullRibbon();
+          const qText = rawQuery || cmdInput.value.trim();
+          const s = document.getElementById("search");
+          s.value = qText;
+          cmdInput.value = "";
+          runSearch(qText);
+        },
+      };
+      const insertAt = Math.min(items.length, insertPos);
+      items.splice(insertAt, 0, docItem);
+    }
+    cmdMatches = items;
+    cmdSel = 0;
+    cmdBox.innerHTML = "";
+    if (!items.length) {
+      cmdBox.innerHTML = '<div class="cmd-empty">没有找到匹配的命令。可以试试“合并”“水印”“OCR”等关键词。</div><div class="cmd-foot"><span>Alt+Q 随时打开</span><span>Esc 关闭</span></div>';
+      cmdBox.classList.add("open");
       return;
     }
-    if (S.ribbonNav) {
-      const tabs = [...document.querySelectorAll(".rtab")];
-      const idx = tabs.indexOf(document.activeElement);
-      if (e.key === "ArrowRight") { e.preventDefault(); tabs[(Math.max(0, idx) + 1) % tabs.length].focus(); }
-      else if (e.key === "ArrowLeft") { e.preventDefault(); tabs[(idx - 1 + tabs.length) % tabs.length].focus(); }
-      else if (e.key === "Enter") { e.preventDefault(); if (document.activeElement) document.activeElement.click(); S.ribbonNav = false; }
-      else if (e.key === "Escape") { S.ribbonNav = false; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
-    }
+    const labelEl = document.createElement("div");
+    labelEl.className = "cmd-group-label";
+    labelEl.textContent = q ? "最佳匹配" : "常用命令";
+    cmdBox.appendChild(labelEl);
+    items.forEach((it, idx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "cmd-item" + (idx === cmdSel ? " selected" : "");
+      b.setAttribute("role", "option");
+      b.innerHTML = `<svg class="ic"><use href="${it.icon}"/></svg>`;
+      const txt = document.createElement("span");
+      txt.className = "cmd-text";
+      const t1 = document.createElement("span"); t1.className = "cmd-title"; t1.textContent = it.label;
+      const t2 = document.createElement("span"); t2.className = "cmd-sub"; t2.textContent = it.isSearch ? "pdf.js 定位高亮，PDFium 辅助检索" : (it.btn ? `功能区路径：${it.cat}` : it.cat);
+      txt.appendChild(t1); txt.appendChild(t2);
+      b.appendChild(txt);
+      const badge = document.createElement("span");
+      badge.className = "cmd-badge";
+      badge.textContent = it.isTab ? "标签" : (it.isSearch ? "查找" : it.cat);
+      b.appendChild(badge);
+      b.onmouseenter = () => { cmdSel = idx; cmdBox.querySelectorAll(".cmd-item").forEach((x, i) => x.classList.toggle("selected", i === cmdSel)); };
+      b.onmousedown = (e) => { e.preventDefault(); executeCmd(idx); };
+      cmdBox.appendChild(b);
+    });
+    const foot = document.createElement("div");
+    foot.className = "cmd-foot";
+    foot.innerHTML = "<span>↑↓ 选择</span><span>Enter 执行</span><span>Esc 关闭</span><span>Ctrl+F 纯文档搜索</span>";
+    cmdBox.appendChild(foot);
+    cmdBox.classList.add("open");
+  };
+  cmdInput.addEventListener("focus", renderCmdResults);
+  cmdInput.addEventListener("input", renderCmdResults);
+  cmdInput.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); if (!cmdBox.classList.contains("open")) renderCmdResults(); if (cmdMatches.length) cmdSel = (cmdSel + 1) % cmdMatches.length; cmdBox.querySelectorAll(".cmd-item").forEach((x, i) => x.classList.toggle("selected", i === cmdSel)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); if (cmdMatches.length) cmdSel = (cmdSel - 1 + cmdMatches.length) % cmdMatches.length; cmdBox.querySelectorAll(".cmd-item").forEach((x, i) => x.classList.toggle("selected", i === cmdSel)); }
+    else if (e.key === "Enter") { e.preventDefault(); executeCmd(cmdSel); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCmdPalette(); cmdInput.blur(); }
   });
+  cmdInput.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== cmdInput) closeCmdPalette(); }, 120));
+  document.addEventListener("mousedown", (e) => { if (!e.target.closest(".tb-center")) closeCmdPalette(); });
+
+  /* ---------- KeyTips (Alt badges) ---------- */
+  let ktipStage = 0;
+  let ktipItems = [];
+  const ktipRoot = document.getElementById("keytips-root");
+  const placeBadges = (entries) => {
+    ktipRoot.innerHTML = "";
+    entries.forEach((it) => {
+      const s = document.createElement("span");
+      s.className = "ktip-badge";
+      s.textContent = it.key;
+      s.style.left = it.x + "px";
+      s.style.top = it.y + "px";
+      ktipRoot.appendChild(s);
+    });
+  };
+  const closeKeytips = () => { ktipStage = 0; ktipItems = []; ktipRoot.innerHTML = ""; };
+  const showTabKeytips = () => {
+    if (document.getElementById("backstage").classList.contains("open") || !document.getElementById("text-modal").classList.contains("hidden")) return;
+    ktipStage = 1;
+    ktipItems = [];
+    const entries = [];
+    document.querySelectorAll(".rtab").forEach((t) => {
+      if (t.style.display === "none" || !t.dataset.ktip) return;
+      const r = t.getBoundingClientRect();
+      const key = t.dataset.ktip.toUpperCase();
+      ktipItems.push({ key, run: () => {
+        closeKeytips();
+        t.click();
+        if (t.dataset.tab !== "file") requestAnimationFrame(() => showButtonKeytips());
+      } });
+      entries.push({ key, x: r.right - 11, y: r.bottom - 4 });
+    });
+    placeBadges(entries);
+  };
+  const showButtonKeytips = () => {
+    const panel = document.querySelector(".rpanel.active");
+    if (!panel) return closeKeytips();
+    if (tabsBar.classList.contains("collapsed")) setPeek(true);
+    ktipStage = 2;
+    ktipItems = [];
+    const pool = ["1","2","3","4","5","6","7","8","9","Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","J","K","L","Z","X","C","V","B","N","M"];
+    const entries = [];
+    let i = 0;
+    panel.querySelectorAll("button.rbig, button.rsm").forEach((btn) => {
+      if (!btn.getClientRects().length || i >= pool.length) return;
+      const r = btn.getBoundingClientRect();
+      const key = pool[i++];
+      ktipItems.push({ key, run: () => { closeKeytips(); setPeek(false); btn.click(); } });
+      entries.push({ key, x: r.left + Math.min(18, r.width / 2), y: r.top + 10 });
+    });
+    placeBadges(entries);
+  };
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Alt" && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      if (!e.repeat && ktipStage === 0) showTabKeytips();
+      return;
+    }
+    if (e.key === "Alt" && e.shiftKey) return;
+    if (ktipStage === 0) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeKeytips(); return; }
+    if (e.ctrlKey || e.metaKey || e.key === "Shift" || e.key === "Control" || e.key === "Alt") return;
+    const k = (e.key || "").toUpperCase();
+    const hit = ktipItems.find((it) => it.key === k);
+    if (hit) {
+      e.preventDefault();
+      e.stopPropagation();
+      hit.run();
+    } else {
+      closeKeytips();
+    }
+  }, true);
+  window.addEventListener("keyup", (e) => { if (e.key === "Alt") e.preventDefault(); });
+  window.addEventListener("mousedown", () => { if (ktipStage) closeKeytips(); }, true);
+  window.addEventListener("blur", () => { closeKeytips(); closeDisplayMenu(); });
+
+  /* ---------- Escape chain shared with themeShortcutsCtx ---------- */
+  UI.handleEscape = () => {
+    if (ktipStage) { closeKeytips(); return true; }
+    if (cmdBox.classList.contains("open")) { closeCmdPalette(); return true; }
+    if (dMenu.classList.contains("open")) { closeDisplayMenu(); return true; }
+    if (document.getElementById("ctxmenu").classList.contains("open")) { document.getElementById("ctxmenu").classList.remove("open"); return true; }
+    if (!document.getElementById("text-modal").classList.contains("hidden")) { document.getElementById("text-cancel").click(); return true; }
+    if (document.getElementById("backstage").classList.contains("open")) { UI.closeBackstage(); return true; }
+    if (tabsBar.classList.contains("peek")) { setPeek(false); return true; }
+    return false;
+  };
+
+  // Alt+Q focuses command search (Office Microsoft Search shortcut)
+  window.addEventListener("keydown", (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "q") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeKeytips();
+      UI.closeBackstage();
+      cmdInput.focus();
+      cmdInput.select();
+    }
+  }, true);
+
+  // System theme follow
+  if (window.matchMedia) {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    (mq.addEventListener ? mq.addEventListener.bind(mq) : mq.addListener.bind(mq))("change", () => {
+      if (getSavedOfficeTheme() === "system") applyOfficeTheme("system");
+    });
+  }
+
+  renderRecents();
+  renderDocInfoPanel();
 })();
 
