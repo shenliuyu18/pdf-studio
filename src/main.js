@@ -87,31 +87,244 @@ function refreshTitleBar() {
 
 // ------------------------------------------------------------------ modal
 let modalResolve = null;
-function openModal({ title, placeholder = "", value = "" }) {
+let modalFieldsSpec = null;
+let modalValidateFn = null;
+let modalCollectValues = null;
+
+function closeTextModalInternal(result) {
+  document.getElementById("text-modal").classList.add("hidden");
+  const r = modalResolve;
+  modalResolve = null;
+  modalFieldsSpec = null;
+  modalValidateFn = null;
+  modalCollectValues = null;
+  if (r) r(result);
+}
+
+function hexToRgbHexNorm(h) {
+  const s2 = String(h || "").trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s2)) return s2;
+  if (/^#[0-9a-fA-F]{3}$/.test(s2)) return "#" + s2.slice(1).split("").map((c) => c + c).join("");
+  return "#1f5fb8";
+}
+
+function openModal({ title, placeholder = "", value = "", fields = null, validate = null, extraButtons = null, okText = "确定" }) {
+  if (modalResolve) closeTextModalInternal(null);
   return new Promise((resolve) => {
     modalResolve = resolve;
-    $(".modal-title").textContent = title;
-    const ta = $("#text-input");
-    ta.value = value;
-    ta.placeholder = placeholder;
-    ta.rows = value.includes("\n") || /每行|对比|自检|详情|标题@/.test(title) || value.length > 70 ? 8 : 2;
-    $("#text-modal").classList.remove("hidden");
-    requestAnimationFrame(() => { ta.focus(); if (value) ta.select(); });
+    modalFieldsSpec = Array.isArray(fields) && fields.length ? fields : null;
+    modalValidateFn = typeof validate === "function" ? validate : null;
+    const modalCard = document.querySelector("#text-modal .modal-card");
+    modalCard.classList.toggle("modal-wide", !!(modalFieldsSpec && modalFieldsSpec.length >= 4));
+    document.querySelector(".modal-title").textContent = title;
+    document.getElementById("text-ok").textContent = okText || "确定";
+
+    const errBox = document.getElementById("modal-error");
+    errBox.style.display = "none";
+    errBox.textContent = "";
+    const ta = document.getElementById("text-input");
+    const fWrap = document.getElementById("modal-fields");
+    const extraBox = document.getElementById("modal-extra-actions");
+    fWrap.innerHTML = "";
+    extraBox.innerHTML = "";
+
+    const showErr = (msg) => {
+      if (msg) { errBox.textContent = msg; errBox.style.display = ""; }
+      else { errBox.textContent = ""; errBox.style.display = "none"; }
+    };
+
+    const collectValues = (checkValid) => {
+      const vals = {};
+      if (!modalFieldsSpec) return { ok: true, vals };
+      let firstBad = null;
+      for (const f of modalFieldsSpec) {
+        const wrap = fWrap.querySelector(`[data-mf-wrap="${CSS.escape(f.key)}"]`);
+        const visible = !wrap || wrap.style.display !== "none";
+        if (!visible) continue;
+        const input = document.getElementById(`mf-${f.key}`);
+        if (!input) continue;
+        const type = f.type || "text";
+        if (type === "checkbox") vals[f.key] = !!input.checked;
+        else if (type === "number" || type === "range") {
+          const num = parseFloat(input.value);
+          vals[f.key] = input.value.trim() === "" || isNaN(num) ? NaN : num;
+          if (checkValid && (f.required || f.min != null || f.max != null) && isNaN(vals[f.key])) { if (!firstBad) firstBad = { f, msg: `请填写有效的「${f.label}」` }; }
+          if (!isNaN(vals[f.key])) {
+            if (f.min != null && vals[f.key] < f.min) { if (!firstBad) firstBad = { f, msg: `「${f.label}」不能小于 ${f.min}` }; }
+            if (f.max != null && vals[f.key] > f.max) { if (!firstBad) firstBad = { f, msg: `「${f.label}」不能大于 ${f.max}` }; }
+          }
+        } else {
+          vals[f.key] = String(input.value || "");
+          if (checkValid && f.required && !vals[f.key].trim()) { if (!firstBad) firstBad = { f, msg: `请填写「${f.label}」` }; }
+        }
+      }
+      if (checkValid && !firstBad && modalValidateFn) {
+        const custom = modalValidateFn(vals);
+        if (custom) firstBad = { f: null, msg: custom };
+      }
+      return { ok: !firstBad, vals, firstBad };
+    };
+    modalCollectValues = collectValues;
+
+    const syncVisible = () => {
+      if (!modalFieldsSpec) return;
+      const cur = collectValues(false).vals;
+      modalFieldsSpec.forEach((f) => {
+        const wrap = fWrap.querySelector(`[data-mf-wrap="${CSS.escape(f.key)}"]`);
+        if (wrap && typeof f.visibleIf === "function") wrap.style.display = f.visibleIf(cur) ? "" : "none";
+      });
+    };
+
+    if (modalFieldsSpec) {
+      ta.style.display = "none";
+      fWrap.style.display = "grid";
+      modalFieldsSpec.forEach((f) => {
+        const type = f.type || "text";
+        const item = document.createElement("div");
+        item.className = "mf-item" + ((f.span === 2 || type === "textarea") ? " mf-span2" : "");
+        item.dataset.mfWrap = f.key;
+
+        if (type === "checkbox") {
+          const lbl = document.createElement("label");
+          lbl.className = "mf-check-row";
+          const cb = document.createElement("input");
+          cb.type = "checkbox"; cb.id = `mf-${f.key}`; cb.checked = !!f.value;
+          const sp = document.createElement("span"); sp.textContent = f.label;
+          lbl.appendChild(cb); lbl.appendChild(sp);
+          item.appendChild(lbl);
+          cb.addEventListener("change", syncVisible);
+          fWrap.appendChild(item);
+          return;
+        }
+
+        const lbl = document.createElement("div");
+        lbl.className = "mf-label";
+        const lt = document.createElement("span"); lt.textContent = f.label;
+        lbl.appendChild(lt);
+        if (f.required) { const rq = document.createElement("span"); rq.className = "mf-req"; rq.textContent = "*"; lbl.appendChild(rq); }
+        item.appendChild(lbl);
+
+        const ctrl = document.createElement("div");
+        ctrl.className = "mf-ctrl";
+
+        if (type === "textarea") {
+          const t = document.createElement("textarea");
+          t.className = "mf-textarea"; t.id = `mf-${f.key}`; t.rows = f.rows || 2;
+          t.placeholder = placeholder || f.placeholder || ""; t.value = f.value ?? "";
+          ctrl.appendChild(t);
+        } else if (type === "select") {
+          const sel = document.createElement("select");
+          sel.className = "mf-select"; sel.id = `mf-${f.key}`;
+          (f.options || []).forEach((opt) => {
+            const v = typeof opt === "object" && !Array.isArray(opt) ? opt.value : (Array.isArray(opt) ? opt[0] : opt);
+            const l = typeof opt === "object" && !Array.isArray(opt) ? opt.label : (Array.isArray(opt) ? opt[1] : opt);
+            const o = document.createElement("option"); o.value = v; o.textContent = l;
+            sel.appendChild(o);
+          });
+          sel.value = f.value != null ? String(f.value) : "";
+          ctrl.appendChild(sel);
+        } else if (type === "range") {
+          const rw = document.createElement("div"); rw.className = "mf-range-wrap";
+          const rg = document.createElement("input"); rg.type = "range"; rg.id = `mf-${f.key}`;
+          if (f.min != null) rg.min = f.min; if (f.max != null) rg.max = f.max; if (f.step != null) rg.step = f.step;
+          rg.value = f.value ?? f.min ?? 0;
+          const rv = document.createElement("span"); rv.className = "mf-range-val";
+          const fmtVal = () => { rv.textContent = f.showVal ? f.showVal(parseFloat(rg.value)) : `${rg.value}${f.unit || ""}`; };
+          fmtVal();
+          rg.addEventListener("input", () => { fmtVal(); });
+          rw.appendChild(rg); rw.appendChild(rv);
+          ctrl.appendChild(rw);
+        } else if (type === "color") {
+          const cw = document.createElement("div"); cw.className = "mf-color-wrap";
+          const ci = document.createElement("input"); ci.type = "color"; ci.id = `mf-${f.key}-picker`;
+          ci.value = hexToRgbHexNorm(f.value || "#1f5fb8");
+          const hi = document.createElement("input"); hi.type = "text"; hi.className = "mf-input"; hi.id = `mf-${f.key}`;
+          hi.value = ci.value; hi.maxLength = 7;
+          ci.addEventListener("input", () => { hi.value = ci.value; });
+          hi.addEventListener("input", () => { if (/^#[0-9a-fA-F]{6}$/.test(hi.value)) ci.value = hi.value; });
+          cw.appendChild(ci); cw.appendChild(hi);
+          ctrl.appendChild(cw);
+        } else {
+          const pw = type === "password";
+          const host = pw ? document.createElement("div") : ctrl;
+          if (pw) { host.className = "mf-pw-wrap"; ctrl.appendChild(host); }
+          const inp = document.createElement("input");
+          inp.type = type === "password" ? "password" : (type === "number" ? "number" : "text");
+          inp.className = "mf-input"; inp.id = `mf-${f.key}`;
+          inp.placeholder = placeholder || f.placeholder || "";
+          inp.value = f.value ?? "";
+          if (f.min != null) inp.min = f.min; if (f.max != null) inp.max = f.max; if (f.step != null) inp.step = f.step;
+          host.appendChild(inp);
+          if (pw) {
+            const eye = document.createElement("button");
+            eye.type = "button"; eye.className = "mf-pw-eye"; eye.tabIndex = -1;
+            eye.title = "显示或隐藏密码";
+            eye.innerHTML = '<svg class="ic" viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:1.6"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+            eye.onclick = () => { inp.type = inp.type === "password" ? "text" : "password"; eye.style.color = inp.type === "text" ? "var(--accent-text)" : ""; inp.focus(); };
+            host.appendChild(eye);
+          }
+          if (f.unit) { const u = document.createElement("span"); u.className = "mf-unit"; u.textContent = f.unit; ctrl.appendChild(u); }
+        }
+        item.appendChild(ctrl);
+        if (f.hint) { const h = document.createElement("div"); h.className = "mf-hint"; h.textContent = f.hint; item.appendChild(h); }
+        fWrap.appendChild(item);
+      });
+      fWrap.querySelectorAll("input, select, textarea").forEach((el) => {
+        el.addEventListener("input", () => { syncVisible(); showErr(""); });
+        el.addEventListener("change", syncVisible);
+      });
+      syncVisible();
+    } else {
+      fWrap.style.display = "none";
+      ta.style.display = "";
+      ta.value = value;
+      ta.placeholder = placeholder;
+      ta.rows = value.includes("\n") || /每行|对比|自检|详情|标题@/.test(title) || value.length > 70 ? 8 : 2;
+    }
+
+    (extraButtons || []).forEach((b) => {
+      const eb = document.createElement("button");
+      eb.type = "button"; eb.className = "office-secondary-btn mf-extra-btn";
+      eb.textContent = b.label;
+      eb.onclick = () => {
+        const vals = modalCollectValues ? modalCollectValues(false).vals : {};
+        closeTextModalInternal({ ...vals, __extra: b.action || b.label });
+      };
+      extraBox.appendChild(eb);
+    });
+
+    document.getElementById("text-modal").classList.remove("hidden");
+    requestAnimationFrame(() => {
+      const firstIn = modalFieldsSpec
+        ? (fWrap.querySelector('input:not([type="checkbox"]):not([style*="display: none"]), select, textarea') || fWrap.querySelector("input"))
+        : ta;
+      if (firstIn) {
+        firstIn.focus();
+        if (!modalFieldsSpec && value && firstIn.select) firstIn.select();
+      }
+    });
   });
 }
+
 $("#text-ok").onclick = () => {
-  const v = $("#text-input").value;
-  $("#text-modal").classList.add("hidden");
-  const r = modalResolve;
-  modalResolve = null;
-  if (r) r(v);
+  if (modalFieldsSpec && modalCollectValues) {
+    const res = modalCollectValues(true);
+    if (!res.ok) {
+      const errBox = document.getElementById("modal-error");
+      errBox.textContent = res.firstBad.msg;
+      errBox.style.display = "";
+      if (res.firstBad.f) {
+        const target = document.getElementById(`mf-${res.firstBad.f.key}`);
+        if (target) target.focus();
+      }
+      return;
+    }
+    closeTextModalInternal(res.vals);
+    return;
+  }
+  closeTextModalInternal(document.getElementById("text-input").value);
 };
-$("#text-cancel").onclick = () => {
-  $("#text-modal").classList.add("hidden");
-  const r = modalResolve;
-  modalResolve = null;
-  if (r) r(null);
-};
+$("#text-cancel").onclick = () => closeTextModalInternal(null);
 
 /* ---- Generic Fluent confirm/choice dialog (used for close-with-unsaved-changes etc.) ---- */
 let confirmResolve = null;
@@ -181,6 +394,8 @@ async function openPath(path) {
     recordRecent(path);
     renderRecents();
     setStatus("已打开 " + path.split(/[\\/]/).pop() + (S.nativeRender ? "（PDFium 渲染）" : "（pdf.js 渲染）"));
+    if (info.encrypted && UI.showInfoBar) UI.showInfoBar("此 PDF 已加密：预览与批注可用，部分结构编辑功能需要先解除密码保护。", { kind: "warn" });
+    else if (UI.hideInfoBar) UI.hideInfoBar();
   } catch (e) {
     setStatus("打开失败: " + e);
     console.error(e);
@@ -792,13 +1007,17 @@ function parsePageRange(str, n) {
 
 async function doExtract() {
   if (!S.docId) return;
-  const input = await openModal({
-    title: `导出哪些页为新 PDF（共 ${S.numPages} 页，如 1-3,5）`,
-    placeholder: "1-3,5",
-    value: "",
+  const inputRes = await openModal({
+    title: "提取页面为新 PDF",
+    okText: "下一步：另存文件",
+    fields: [{
+      key: "pages", label: `页码范围（共 ${S.numPages} 页）`, type: "text", span: 2, value: `1-${S.numPages}`, placeholder: "如 1-3,5", required: true,
+      hint: "支持单个页码和连字符范围，用逗号分隔，如 1-3,5。",
+    }],
+    validate: (vals) => (parsePageRange(vals.pages, S.numPages).length ? null : "页码超出范围或格式不正确"),
   });
-  if (input == null) return;
-  const keep = parsePageRange(input, S.numPages);
+  if (inputRes == null || inputRes.__extra) return;
+  const keep = parsePageRange(inputRes.pages, S.numPages);
   if (!keep.length) {
     setStatus("页码无效");
     return;
@@ -934,29 +1153,53 @@ $("#btn-watermark").onclick = async () => {
   }
 };
 
-$("#btn-crop").onclick = async () => {
-  if (!needDoc()) return;
-  const v = await openModal({ title: "裁剪当前页边距：上,下,左,右 (pt)", placeholder: "20,20,20,20" });
-  if (!v) return;
-  const p = v.split(",").map((x) => Number(x.trim()));
-  if (p.length < 4 || p.some((x) => isNaN(x))) {
-    setStatus("参数错误");
-    return;
-  }
+async function applyCropMargins(pageNo, left, bottom, right, top) {
   try {
-    const b64 = await invoke("crop_pages", {
-      docId: S.docId,
-      pages: [S.currentPage],
-      left: p[2],
-      bottom: p[1],
-      right: p[3],
-      top: p[0],
-    });
-    await afterOp(b64, "已裁剪当前页");
+    const b64 = await invoke("crop_pages", { docId: S.docId, pages: [pageNo], left, bottom, right, top });
+    await afterOp(b64, "已裁剪页面");
   } catch (e) {
     setStatus("裁剪失败: " + e);
   }
-};
+}
+async function openCropMarginsDialog(initial = null) {
+  if (!needDoc()) return;
+  const v = initial || { top: 20, bottom: 20, left: 20, right: 20 };
+  const res = await openModal({
+    title: "裁剪页面边距",
+    okText: "应用裁剪",
+    fields: [
+      { key: "top", label: "上边距", type: "number", value: v.top, min: 0, unit: "pt", required: true },
+      { key: "bottom", label: "下边距", type: "number", value: v.bottom, min: 0, unit: "pt", required: true },
+      { key: "left", label: "左边距", type: "number", value: v.left, min: 0, unit: "pt", required: true },
+      { key: "right", label: "右边距", type: "number", value: v.right, min: 0, unit: "pt", required: true },
+    ],
+  });
+  if (!res || res.__extra) return;
+  await applyCropMargins(S.currentPage, res.left, res.bottom, res.right, res.top);
+}
+async function cropByCanvas() {
+  if (!needDoc()) return;
+  const picked = await pickRegion({
+    title: "框选要保留的页面区域",
+    hint: "按住鼠标左键拖动框选保留区域，Esc 取消",
+    mode: "rect",
+    multi: false,
+    showOk: false,
+    extraLabel: "输入边距数值",
+    formatLive: (rect, pageNo) => {
+      const obj = S.pageObjs.find((o) => o.pageNumber === pageNo);
+      if (!obj) return `${Math.round(rect[2])} × ${Math.round(rect[3])} pt`;
+      const m = marginsFromRect(obj, rect);
+      return `左 ${m.left} · 下 ${m.bottom} · 右 ${m.right} · 上 ${m.top} pt`;
+    },
+    onExtra: () => openCropMarginsDialog(),
+  });
+  if (!picked || !picked.rects || !picked.rects.length) return;
+  const obj = S.pageObjs.find((o) => o.pageNumber === picked.page) || S.pageObjs[picked.page - 1];
+  const m = marginsFromRect(obj, picked.rects[0]);
+  await applyCropMargins(picked.page, m.left, m.bottom, m.right, m.top);
+}
+$("#btn-crop").onclick = cropByCanvas;
 
 $("#btn-optimize").onclick = async () => {
   if (!needDoc()) return;
@@ -972,17 +1215,14 @@ $("#btn-insert").onclick = async () => {
   if (!needDoc()) return;
   const path = await openDialog({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (!path) return;
-  const posStr = await openModal({
-    title: `插入到第几页之前 (1-${S.numPages}，留空=末尾)`,
-    placeholder: "",
-    value: "",
+  const posRes = await openModal({
+    title: "插入页面位置",
+    fields: [{ key: "beforePage", label: `插入到第几页之前（${S.numPages + 1} = 末尾）`, type: "number", value: S.numPages + 1, min: 1, max: S.numPages + 1, required: true }],
   });
-  if (posStr === null) return;
+  if (posRes === null || posRes.__extra) return;
+  const n = parseInt(posRes.beforePage, 10);
   let pos = S.numPages;
-  if (posStr.trim() !== "") {
-    const n = parseInt(posStr, 10);
-    if (!isNaN(n)) pos = Math.max(0, Math.min(S.numPages, n - 1));
-  }
+  if (!isNaN(n)) pos = Math.max(0, Math.min(S.numPages, n - 1));
   try {
     const b64 = await invoke("insert_document", { docId: S.docId, otherPath: path, position: pos });
     await afterOp(b64, "已插入页面");
@@ -993,13 +1233,17 @@ $("#btn-insert").onclick = async () => {
 
 $("#btn-split").onclick = async () => {
   if (!needDoc()) return;
-  const v = await openModal({ title: "拆分范围（逗号分隔），如 1-2,3-5", placeholder: "1-2,3-5" });
-  if (!v) return;
-  const ranges = parseRanges(v);
-  if (!ranges.length) {
-    setStatus("范围无效");
-    return;
-  }
+  const v = await openModal({
+    title: "拆分 PDF 文档",
+    okText: "下一步：选择输出目录",
+    fields: [{
+      key: "ranges", label: "拆分范围", type: "text", span: 2, value: "", placeholder: `例如 1-2,3-5（当前共 ${S.numPages} 页）`, required: true,
+      hint: "多个范围用英文逗号分隔；每个范围输出为一个独立 PDF 文件。",
+    }],
+    validate: (vals) => (parseRanges(vals.ranges).length ? null : "页码范围格式无效，请使用如 1-2,3-5 的格式"),
+  });
+  if (!v || v.__extra) return;
+  const ranges = parseRanges(v.ranges);
   const dir = await openDialog({ directory: true });
   if (!dir) return;
   try {
@@ -1010,42 +1254,73 @@ $("#btn-split").onclick = async () => {
   }
 };
 
-$("#btn-redact").onclick = async () => {
-  if (!needDoc()) return;
-  const v = await openModal({
-    title: `涂黑区域 x,y,w,h（PDF点，当前第 ${S.currentPage} 页），多行分隔`,
-    placeholder: "50,500,200,40",
-  });
-  if (!v) return;
-  const rects = v
-    .split("\n")
-    .map((l) => l.split(",").map((x) => Number(x.trim())))
-    .filter((a) => a.length >= 4 && !a.some((x) => isNaN(x)))
-    .map((a) => [a[0], a[1], a[2], a[3]]);
-  if (!rects.length) {
-    setStatus("参数错误");
-    return;
-  }
+async function executeRedactRects(pageNo, rects) {
   try {
-    const b64 = await invoke("redact_content", { docId: S.docId, page: S.currentPage, rects });
-    await afterOp(b64, "已内容级脱敏（文字已删除+黑框遮盖）");
+    const b64 = await invoke("redact_content", { docId: S.docId, page: pageNo, rects });
+    await afterOp(b64, `已内容级脱敏（${rects.length} 处文字已删除+黑框遮盖）`);
   } catch (e) {
     setStatus("涂黑失败: " + e);
   }
-};
+}
+function parseRectLines(text) {
+  return String(text || "")
+    .split("\n")
+    .map((l) => l.split(",").map((x) => Number(x.trim())))
+    .filter((a) => a.length >= 4 && !a.some((x) => isNaN(x)) && a[2] > 0 && a[3] > 0)
+    .map((a) => [a[0], a[1], a[2], a[3]]);
+}
+async function openManualRedactDialog() {
+  if (!needDoc()) return;
+  const v = await openModal({
+    title: "手动输入涂黑区域坐标",
+    fields: [{
+      key: "rects", label: "区域列表 (x, y, w, h，每行一个)", type: "textarea", span: 2, rows: 3,
+      value: "72,620,200,28", placeholder: "50,500,200,40", required: true,
+      hint: "PDF 点坐标，原点在页面左下角；当前页将涂黑所选全部区域。",
+    }],
+    validate: (vals) => (parseRectLines(vals.rects).length ? null : "未识别到有效的 x,y,w,h 坐标"),
+  });
+  if (!v || v.__extra) return;
+  await executeRedactRects(S.currentPage, parseRectLines(v.rects));
+}
+async function redactByCanvas() {
+  if (!needDoc()) return;
+  const res = await pickRegion({
+    title: "框选涂黑（内容级脱敏）",
+    hint: "拖动框选区域；可连续框选多处，全部完成后点「确认涂黑」",
+    mode: "rect",
+    multi: true,
+    showOk: true,
+    okLabel: "确认涂黑",
+    extraLabel: "手动输入坐标",
+    onExtra: openManualRedactDialog,
+  });
+  if (!res || !res.rects || !res.rects.length) return;
+  await executeRedactRects(res.page, res.rects);
+}
+$("#btn-redact").onclick = redactByCanvas;
 
 $("#btn-meta").onclick = async () => {
   if (!needDoc()) return;
-  const v = await openModal({ title: "元数据：标题|作者|主题|关键词", placeholder: "标题|作者|主题|关键词" });
-  if (!v) return;
-  const parts = v.split("|");
+  const info = S.docInfo || {};
+  const v = await openModal({
+    title: "文档元数据属性",
+    okText: "保存元数据",
+    fields: [
+      { key: "title", label: "标题", type: "text", span: 2, value: info.title || "", placeholder: "文档标题" },
+      { key: "author", label: "作者", type: "text", span: 2, value: info.author || "", placeholder: "作者姓名" },
+      { key: "subject", label: "主题", type: "text", value: info.subject || "", placeholder: "主题" },
+      { key: "keywords", label: "关键词", type: "text", value: info.keywords || "", placeholder: "多个关键词用逗号分隔" },
+    ],
+  });
+  if (!v || v.__extra) return;
   try {
     const b64 = await invoke("set_metadata_xmp", {
       docId: S.docId,
-      title: (parts[0] || "").trim(),
-      author: (parts[1] || "").trim(),
-      subject: (parts[2] || "").trim(),
-      keywords: (parts[3] || "").trim(),
+      title: (v.title || "").trim(),
+      author: (v.author || "").trim(),
+      subject: (v.subject || "").trim(),
+      keywords: (v.keywords || "").trim(),
     });
     await afterOp(b64, "已写入 XMP 元数据");
   } catch (e) {
@@ -1098,14 +1373,31 @@ $("#btn-form").onclick = async () => {
 
 $("#btn-encrypt-save").onclick = async () => {
   if (!needDoc()) return;
+  const v = await openModal({
+    title: "加密文档（AES-256 密码与权限）",
+    okText: "下一步：选择保存位置",
+    fields: [
+      { key: "user", label: "打开密码（用户密码）", type: "password", value: "", placeholder: "留空 = 打开无需密码" },
+      { key: "user2", label: "确认打开密码", type: "password", value: "", placeholder: "再次输入打开密码" },
+      { key: "owner", label: "权限密码（所有者密码）", type: "password", span: 2, value: "", placeholder: "可留空" },
+      { key: "allowPrint", label: "允许打印", type: "checkbox", value: true },
+      { key: "allowCopy", label: "允许复制内容", type: "checkbox", value: true },
+      { key: "allowModify", label: "允许修改内容", type: "checkbox", value: true },
+      { key: "allowAnnotate", label: "允许批注", type: "checkbox", value: true },
+      { key: "allowFillForms", label: "允许填写表单", type: "checkbox", value: true },
+      { key: "allowAssemble", label: "允许组装页面", type: "checkbox", value: true },
+    ],
+    validate: (vals) => {
+      if (vals.user && vals.user !== vals.user2) return "两次输入的打开密码不一致";
+      return null;
+    },
+  });
+  if (!v || v.__extra) return;
   const path = await saveDialog({
     defaultPath: "protected.pdf",
     filters: [{ name: "PDF", extensions: ["pdf"] }],
   });
   if (!path) return;
-  const user = await openModal({ title: "设置打开密码（用户密码，留空=无密码打开）", placeholder: "打开密码" });
-  if (user === null) return;
-  const owner = await openModal({ title: "设置权限密码（所有者密码，可留空）", placeholder: "所有者密码" });
   try {
     await invoke("save_document_ex", {
       docId: S.docId,
@@ -1114,14 +1406,14 @@ $("#btn-encrypt-save").onclick = async () => {
         annots: S.annots,
         flatten: $("#save-mode").value === "flatten",
         encrypt: {
-          owner_password: owner || "",
-          user_password: user || "",
-          allow_print: true,
-          allow_modify: true,
-          allow_copy: true,
-          allow_annotate: true,
-          allow_fill_forms: true,
-          allow_assemble: true,
+          owner_password: v.owner || "",
+          user_password: v.user || "",
+          allow_print: !!v.allowPrint,
+          allow_modify: !!v.allowModify,
+          allow_copy: !!v.allowCopy,
+          allow_annotate: !!v.allowAnnotate,
+          allow_fill_forms: !!v.allowFillForms,
+          allow_assemble: !!v.allowAssemble,
         },
       },
     });
@@ -1155,6 +1447,20 @@ $("#btn-ocr").onclick = async () => {
   }
 };
 
+async function runStampDefaultCenter(path) {
+  try {
+    const b64 = await invoke("read_file_base64", { path });
+    const vp = (await S.pdf.getPage(S.currentPage)).getViewport({ scale: 1 });
+    const w = Math.min(220, vp.width * 0.45);
+    const h = w;
+    const x = (vp.width - w) / 2;
+    const y = (vp.height - h) / 2;
+    const out = await invoke("add_image_stamp", { docId: S.docId, page: S.currentPage, imageBase64: b64, x, y, w, h });
+    await afterOp(out, "已添加图片印章");
+  } catch (e) {
+    setStatus("图片印章失败: " + e);
+  }
+}
 $("#btn-stamp").onclick = async () => {
   if (!needDoc()) return;
   const path = await openDialog({
@@ -1162,22 +1468,18 @@ $("#btn-stamp").onclick = async () => {
     filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg"] }],
   });
   if (!path) return;
+  const res = await pickRegion({
+    title: "框选图片印章的位置与大小",
+    hint: "在页面上拖动框出印章区域（宽 × 高 实时显示）",
+    mode: "rect",
+    extraLabel: "默认大小居中",
+    onExtra: () => runStampDefaultCenter(path),
+  });
+  if (!res || !res.rects || !res.rects.length) return;
+  const r = res.rects[0];
   try {
     const b64 = await invoke("read_file_base64", { path });
-    const vp = await S.pdf.getPage(S.currentPage).getViewport({ scale: 1 });
-    const w = Math.min(220, vp.width * 0.45);
-    const h = w;
-    const x = (vp.width - w) / 2;
-    const y = (vp.height - h) / 2;
-    const out = await invoke("add_image_stamp", {
-      docId: S.docId,
-      page: S.currentPage,
-      imageBase64: b64,
-      x,
-      y,
-      w,
-      h,
-    });
+    const out = await invoke("add_image_stamp", { docId: S.docId, page: res.page, imageBase64: b64, x: r[0], y: r[1], w: r[2], h: r[3] });
     await afterOp(out, "已添加图片印章");
   } catch (e) {
     setStatus("图片印章失败: " + e);
@@ -1540,7 +1842,7 @@ function refreshBookmarks() {
     let pos = S.currentPage;
     if (v.trim() !== "") { const n = parseInt(v, 10); if (!isNaN(n)) pos = Math.max(1, Math.min(S.numPages, n)); }
     try {
-      const vp = await S.pdf.getPage(S.currentPage).getViewport({ scale: 1 });
+      const vp = (await S.pdf.getPage(S.currentPage)).getViewport({ scale: 1 });
       const b64 = await invoke("insert_blank_page", { docId: S.docId, position: pos, width: vp.width, height: vp.height });
       await afterOp(b64, "已插入空白页");
     } catch (e) {
@@ -1641,23 +1943,35 @@ document.getElementById("btn-attachment").onclick = attachFile;
 document.getElementById("btn-compare").onclick = compareDocs;
 
 /* ---- form field designer ---- */
-async function addField(kind) {
+async function addField(kind, presetRect = null) {
   if (!needDoc()) return;
-  const def = kind === "checkbox" ? "72,640,16,16" : "72,700,200,24";
-  const name = await openModal({ title: `新增${kind === "checkbox" ? "复选框" : "文本域"}：字段名`, placeholder: "field_name", value: "" });
-  if (name === null) return;
-  if (!name.trim()) { setStatus("字段名不能为空"); return; }
-  const rectStr = await openModal({ title: "位置 x,y,w,h（PDF 点）", placeholder: def, value: def });
-  if (rectStr === null) return;
-  const p = rectStr.split(",").map((x) => Number(x.trim()));
-  if (p.length < 4 || p.some((v) => isNaN(v))) { setStatus("坐标格式错误"); return; }
+  const defRect = presetRect || (kind === "checkbox" ? [72, 640, 16, 16] : [72, 660, 200, 24]);
+  const v = await openModal({
+    title: `新增${kind === "checkbox" ? "复选框" : "文本域"}表单域`,
+    okText: "创建表单域",
+    fields: [
+      { key: "name", label: "字段名称", type: "text", span: 2, value: "", placeholder: "field_name", required: true },
+      { key: "x", label: "左下角 X (pt)", type: "number", value: defRect[0], required: true },
+      { key: "y", label: "左下角 Y (pt)", type: "number", value: defRect[1], required: true },
+      { key: "w", label: "宽度 (pt)", type: "number", value: defRect[2], min: 4, required: true },
+      { key: "h", label: "高度 (pt)", type: "number", value: defRect[3], min: 4, required: true },
+    ],
+    extraButtons: [{ label: "在画布上框选位置…", action: "pick" }],
+  });
+  if (v === null) return;
+  if (v.__extra === "pick") {
+    const picked = await pickRegion({ title: `框选${kind === "checkbox" ? "复选框" : "文本域"}位置与大小`, hint: "拖动框选字段区域，松开自动填入坐标", mode: "rect", extraLabel: "返回手动填写" });
+    const rect = picked && picked.rects && picked.rects[0] ? picked.rects[0] : defRect;
+    return addField(kind, rect);
+  }
+  if (!v.name || !v.name.trim()) { setStatus("字段名不能为空"); return; }
   const value = kind === "checkbox" ? "1" : "";
   try {
     const out = await invoke("add_form_field", {
-      docId: S.docId, page: S.currentPage, name: name.trim(), kind,
-      x: p[0], y: p[1], w: p[2], h: p[3], value,
+      docId: S.docId, page: S.currentPage, name: v.name.trim(), kind,
+      x: v.x, y: v.y, w: v.w, h: v.h, value,
     });
-    await afterOp(out, `已添加${kind === "checkbox" ? "复选框" : "文本域"}：${name}`);
+    await afterOp(out, `已添加${kind === "checkbox" ? "复选框" : "文本域"}：${v.name.trim()}`);
   } catch (e) {
     setStatus("新增字段失败: " + e);
   }
@@ -1668,19 +1982,25 @@ document.getElementById("btn-field-check").onclick = () => addField("checkbox");
 /* ---- layer & batch ---- */
 document.getElementById("btn-add-layer").onclick = async () => {
   if (!needDoc()) return;
-  const v = await openModal({ title: "新建图层：名称|文字(可选)|灰度0-1", placeholder: "水印层|CONFIDENTIAL|0.4", value: "" });
-  if (v === null) return;
-  const parts = v.split("|");
-  const name = (parts[0] || "").trim();
-  const text = (parts[1] || "").trim();
-  const gray = parseFloat(parts[2]);
+  const v = await openModal({
+    title: "新建图层 (OCG)",
+    okText: "创建图层",
+    fields: [
+      { key: "name", label: "图层名称", type: "text", span: 2, value: "", placeholder: "如：水印层", required: true },
+      { key: "text", label: "图层文字（可选）", type: "text", span: 2, value: "", placeholder: "留空则仅创建空图层；填写则写入图层文字" },
+      { key: "gray", label: "文字灰度（0=黑，1=白）", type: "range", span: 2, value: 0.4, min: 0, max: 1, step: 0.05 },
+    ],
+  });
+  if (!v || v.__extra) return;
+  const name = (v.name || "").trim();
+  const text = (v.text || "").trim();
   if (!name) { setStatus("图层名不能为空"); return; }
   try {
     let out;
     if (text) {
       out = await invoke("add_layer_text", {
         docId: S.docId, page: S.currentPage, text, name,
-        fontSize: 48, gray: isNaN(gray) ? 0.4 : gray,
+        fontSize: 48, gray: v.gray,
       });
     } else {
       out = await invoke("add_layer", { docId: S.docId, name, visible: true });
@@ -1696,19 +2016,28 @@ document.getElementById("btn-batch").onclick = async () => {
   if (!files) return;
   const arr = Array.isArray(files) ? files : [files];
   if (!arr.length) return;
-  const op = await openModal({ title: "批量操作：optimize / watermark / rotate90 / rotate180", placeholder: "optimize", value: "optimize" });
-  if (op === null) return;
-  let text = "";
-  if (op.trim() === "watermark") {
-    const t = await openModal({ title: "水印文字", value: "CONFIDENTIAL" });
-    if (t === null) return;
-    text = t;
-  }
+  const v = await openModal({
+    title: `批量处理（已选 ${arr.length} 个文件）`,
+    okText: "下一步：选择输出目录",
+    fields: [
+      { key: "op", label: "批量操作", type: "select", span: 2, value: "optimize", options: [
+        { value: "optimize", label: "优化压缩 (optimize)" },
+        { value: "watermark", label: "添加文字水印 (watermark)" },
+        { value: "rotate90", label: "顺时针旋转 90° (rotate90)" },
+        { value: "rotate180", label: "旋转 180° (rotate180)" },
+      ] },
+      { key: "text", label: "水印文字", type: "text", span: 2, value: "CONFIDENTIAL", required: true, visibleIf: (vals) => vals.op === "watermark" },
+    ],
+    validate: (vals) => (vals.op === "watermark" && !vals.text.trim()) ? "批量添加水印时必须填写水印文字" : null,
+  });
+  if (!v || v.__extra) return;
+  const op = v.op;
+  const text = op === "watermark" ? v.text.trim() : "";
   const dir = await openDialog({ directory: true });
   if (!dir) return;
   setStatus("批量处理中…");
   try {
-    const outs = await invoke("batch_process", { files: arr, op: op.trim(), outDir: dir, text, delta: 90 });
+    const outs = await invoke("batch_process", { files: arr, op, outDir: dir, text, delta: 90 });
     setStatus(`批量完成：${outs.length} 个文件 → ${dir}`);
   } catch (e) {
     setStatus("批量处理失败: " + e);
@@ -1718,15 +2047,22 @@ document.getElementById("btn-batch").onclick = async () => {
 /* ---- header/footer & portfolio ---- */
 document.getElementById("btn-headerfooter").onclick = async () => {
   if (!needDoc()) return;
-  const v = await openModal({ title: "页眉|页脚|页码(0/1)", placeholder: "公司机密|第 X 页|1", value: "" });
-  if (v === null) return;
-  const parts = v.split("|");
+  const v = await openModal({
+    title: "页眉、页脚与页码",
+    okText: "应用到全部页面",
+    fields: [
+      { key: "header", label: "页眉文字", type: "text", span: 2, value: "", placeholder: "公司机密（可留空）" },
+      { key: "footer", label: "页脚文字", type: "text", span: 2, value: "", placeholder: "第 X 页（可留空）" },
+      { key: "pageNumbers", label: "添加自动页码编号", type: "checkbox", value: true },
+    ],
+  });
+  if (!v || v.__extra) return;
   try {
     const out = await invoke("add_header_footer", {
       docId: S.docId,
-      header: (parts[0] || "").trim(),
-      footer: (parts[1] || "").trim(),
-      pageNumbers: (parts[2] || "").trim() === "1",
+      header: (v.header || "").trim(),
+      footer: (v.footer || "").trim(),
+      pageNumbers: !!v.pageNumbers,
     });
     await afterOp(out, "已添加页眉页脚");
   } catch (e) {
@@ -1749,42 +2085,93 @@ function parse4(s) { return String(s).split(",").map((x) => Number(x.trim())); }
 
 document.getElementById("btn-edit-text").onclick = async () => {
   if (!needDoc()) return;
-  const v = await openModal({ title: "编辑文字：x,y,w,h|新文字|字号|灰度", value: "72,700,200,24|新文字|12|0" });
+  openEditTextForm({ x: 72, y: 700, w: 200, h: 24, text: "新文字", size: 12, gray: 0 });
+};
+async function openEditTextForm(def) {
+  const v = await openModal({
+    title: "编辑文字（覆盖写入）",
+    okText: "写入文字",
+    fields: [
+      { key: "x", label: "X (pt)", type: "number", value: def.x, required: true },
+      { key: "y", label: "Y (pt)", type: "number", value: def.y, required: true },
+      { key: "w", label: "宽度 (pt)", type: "number", value: def.w, min: 4, required: true },
+      { key: "h", label: "高度 (pt)", type: "number", value: def.h, min: 4, required: true },
+      { key: "text", label: "新文字内容", type: "textarea", span: 2, value: def.text, required: true },
+      { key: "size", label: "字号", type: "number", value: def.size, min: 4, max: 200, required: true },
+      { key: "gray", label: "颜色灰度（0 黑 ~ 1 白）", type: "range", value: def.gray, min: 0, max: 1, step: 0.05 },
+    ],
+    extraButtons: [{ label: "在画布上框选区域…", action: "pick" }],
+  });
   if (v === null) return;
-  const [rect, text, size, gray] = v.split("|");
-  const p = parse4(rect || "");
-  if (p.length < 4 || p.some(isNaN) || !text) { setStatus("格式：x,y,w,h|文字"); return; }
+  if (v.__extra === "pick") {
+    const picked = await pickRegion({ title: "框选要覆盖写入文字的矩形区域", hint: "框选区域后可继续微调坐标与文字", mode: "rect", extraLabel: "返回编辑文字" });
+    const r = picked && picked.rects && picked.rects[0] ? picked.rects[0] : [def.x, def.y, def.w, def.h];
+    return openEditTextForm({ ...def, x: r[0], y: r[1], w: r[2], h: r[3], text: v.text || def.text, size: v.size || def.size, gray: isNaN(v.gray) ? def.gray : v.gray });
+  }
+  if (!v.text || !v.text.trim()) { setStatus("文字不能为空"); return; }
   try {
-    const out = await invoke("edit_text", { docId: S.docId, page: S.currentPage, x: p[0], y: p[1], w: p[2], h: p[3], text: text.trim(), fontSize: parseFloat(size) || 12, gray: isNaN(parseFloat(gray)) ? 0 : parseFloat(gray) });
+    const out = await invoke("edit_text", { docId: S.docId, page: S.currentPage, x: v.x, y: v.y, w: v.w, h: v.h, text: v.text.trim(), fontSize: v.size || 12, gray: v.gray });
     await afterOp(out, "已编辑文字");
   } catch (e) { setStatus("编辑文字失败: " + e); }
-};
+}
 
 document.getElementById("btn-add-text").onclick = async () => {
   if (!needDoc()) return;
-  const v = await openModal({ title: "插入文字：x,y|文字|字号|灰度", value: "72,600|新文字|12|0" });
+  openAddTextForm({ x: 72, y: 600, text: "", size: 12, gray: 0 });
+};
+async function openAddTextForm(def) {
+  const v = await openModal({
+    title: "在页面上插入文字",
+    okText: "插入文字",
+    fields: [
+      { key: "text", label: "文字内容", type: "textarea", span: 2, value: def.text, placeholder: "输入要插入的文字", required: true },
+      { key: "size", label: "字号 (pt)", type: "number", value: def.size, min: 4, max: 200, required: true },
+      { key: "gray", label: "颜色灰度（0 黑 ~ 1 白）", type: "range", value: def.gray, min: 0, max: 1, step: 0.05 },
+      { key: "x", label: "位置 X (pt，左下原点)", type: "number", value: def.x, required: true },
+      { key: "y", label: "位置 Y (pt，向上为正)", type: "number", value: def.y, required: true },
+    ],
+    extraButtons: [{ label: "在画布上点选位置…", action: "point" }],
+  });
   if (v === null) return;
-  const [pos, text, size, gray] = v.split("|");
-  const p = parse4(pos || "");
-  if (p.length < 2 || p.some(isNaN) || !text) { setStatus("格式：x,y|文字"); return; }
+  if (v.__extra === "point") {
+    const picked = await pickRegion({ title: "在页面上点击插入位置", hint: "单击页面任意位置作为文字起点（左下角），Esc 取消", mode: "point" });
+    const pt = picked && picked.point ? picked.point : [def.x, def.y];
+    return openAddTextForm({ ...def, x: pt[0], y: pt[1], text: v.text, size: v.size || 12, gray: isNaN(v.gray) ? 0 : v.gray });
+  }
   try {
-    const out = await invoke("add_text_content", { docId: S.docId, page: S.currentPage, x: p[0], y: p[1], text: text.trim(), fontSize: parseFloat(size) || 12, gray: isNaN(parseFloat(gray)) ? 0 : parseFloat(gray) });
+    const out = await invoke("add_text_content", { docId: S.docId, page: S.currentPage, x: v.x, y: v.y, text: v.text.trim(), fontSize: v.size || 12, gray: v.gray });
     await afterOp(out, "已插入文字");
   } catch (e) { setStatus("插入文字失败: " + e); }
-};
+}
 
 document.getElementById("btn-whiteout").onclick = async () => {
   if (!needDoc()) return;
-  const v = await openModal({ title: "白块遮盖：x,y,w,h|灰度", value: "72,700,200,24|1" });
-  if (v === null) return;
-  const [rect, gray] = v.split("|");
-  const p = parse4(rect || "");
-  if (p.length < 4 || p.some(isNaN)) { setStatus("格式：x,y,w,h"); return; }
-  try {
-    const out = await invoke("whiteout", { docId: S.docId, page: S.currentPage, x: p[0], y: p[1], w: p[2], h: p[3], gray: isNaN(parseFloat(gray)) ? 1 : parseFloat(gray) });
-    await afterOp(out, "已添加白块");
-  } catch (e) { setStatus("白块失败: " + e); }
+  openWhiteoutForm({ x: 72, y: 700, w: 200, h: 24, gray: 1 });
 };
+async function openWhiteoutForm(def) {
+  const v = await openModal({
+    title: "白块遮盖区域",
+    okText: "应用遮盖",
+    fields: [
+      { key: "x", label: "X (pt)", type: "number", value: def.x, required: true },
+      { key: "y", label: "Y (pt)", type: "number", value: def.y, required: true },
+      { key: "w", label: "宽度 (pt)", type: "number", value: def.w, min: 1, required: true },
+      { key: "h", label: "高度 (pt)", type: "number", value: def.h, min: 1, required: true },
+      { key: "gray", label: "遮盖灰度（1 纯白 ~ 0 纯黑）", type: "range", span: 2, value: def.gray, min: 0, max: 1, step: 0.05 },
+    ],
+    extraButtons: [{ label: "在画布上框选区域…", action: "pick" }],
+  });
+  if (v === null) return;
+  if (v.__extra === "pick") {
+    const picked = await pickRegion({ title: "框选要遮盖的区域", hint: "松开鼠标后自动填入遮盖区域", mode: "rect", extraLabel: "返回手动填写" });
+    const r = picked && picked.rects && picked.rects[0] ? picked.rects[0] : [def.x, def.y, def.w, def.h];
+    return openWhiteoutForm({ ...def, x: r[0], y: r[1], w: r[2], h: r[3], gray: isNaN(v.gray) ? 1 : v.gray });
+  }
+  try {
+    const out = await invoke("whiteout", { docId: S.docId, page: S.currentPage, x: v.x, y: v.y, w: v.w, h: v.h, gray: v.gray });
+    await afterOp(out, "已添加遮盖块");
+  } catch (e) { setStatus("白块失败: " + e); }
+}
 
 document.getElementById("btn-pdfa-check").onclick = async () => {
   if (!needDoc()) return;
@@ -1802,12 +2189,32 @@ document.getElementById("btn-pdfa-check").onclick = async () => {
 
 document.getElementById("btn-visiblesign").onclick = async () => {
   if (!needDoc()) return;
-  const name = await openModal({ title: "可见签名：输入签名文字", value: "" });
-  if (name === null || !name.trim()) return;
+  openVisibleSignForm({ text: "", x: null, y: 80, size: 18 });
+};
+async function openVisibleSignForm(def) {
+  const vp1 = (await S.pdf.getPage(S.currentPage)).getViewport({ scale: 1 });
+  const dx = def.x != null ? def.x : Math.round(vp1.width * 0.55);
+  const v = await openModal({
+    title: "添加可见签名",
+    okText: "写入签名",
+    fields: [
+      { key: "text", label: "签名文字", type: "text", span: 2, value: def.text, placeholder: "输入签名或姓名", required: true },
+      { key: "size", label: "签名文字字号", type: "number", value: def.size, min: 6, max: 72, required: true },
+      { key: "x", label: "位置 X (pt)", type: "number", value: dx, required: true },
+      { key: "y", label: "位置 Y (pt)", type: "number", value: def.y, required: true },
+    ],
+    extraButtons: [{ label: "在画布上点选签名位置…", action: "point" }],
+  });
+  if (v === null) return;
+  if (v.__extra === "point") {
+    const picked = await pickRegion({ title: "点击选择签名放置位置", hint: "单击页面任意位置放置签名，Esc 取消", mode: "point" });
+    const pt = picked && picked.point ? picked.point : [dx, def.y];
+    return openVisibleSignForm({ ...def, text: v.text, size: v.size || 18, x: pt[0], y: pt[1] });
+  }
+  if (!v.text || !v.text.trim()) return;
   try {
-    const vp = await S.pdf.getPage(S.currentPage).getViewport({ scale: 1 });
-    const out = await invoke("add_text_content", { docId: S.docId, page: S.currentPage, x: vp.width * 0.55, y: 80, text: name.trim(), fontSize: 18, gray: 0.1 });
-    await afterOp(out, "已添加可见签名: " + name);
+    const out = await invoke("add_text_content", { docId: S.docId, page: S.currentPage, x: v.x, y: v.y, text: v.text.trim(), fontSize: v.size || 18, gray: 0.1 });
+    await afterOp(out, "已添加可见签名: " + v.text.trim());
   } catch (e) { setStatus("签名失败: " + e); }
 };
 
@@ -2042,24 +2449,31 @@ async function enterShapeEdit() {
     d.style.height = h + "px";
     d.onclick = async (ev) => {
       ev.stopPropagation();
-      const cmd = await openModal({
-        title: `图形操作（${sh.kind}）：delete | recolor r,g,b | move dx,dy`,
-        value: "delete",
+      const cmdRes = await openModal({
+        title: `图形与表格编辑（${sh.kind}）`,
+        okText: "执行操作",
+        fields: [
+          { key: "action", label: "操作类型", type: "select", span: 2, value: "delete", options: [
+            { value: "delete", label: "删除该线条 / 图形" },
+            { value: "recolor", label: "修改线条颜色" },
+            { value: "move", label: "平移位置 (dx, dy)" },
+          ] },
+          { key: "color", label: "新颜色", type: "color", span: 2, value: "#c42b1c", visibleIf: (vals) => vals.action === "recolor" },
+          { key: "dx", label: "水平位移 dx (pt)", type: "number", value: 10, visibleIf: (vals) => vals.action === "move" },
+          { key: "dy", label: "垂直位移 dy (pt)", type: "number", value: 10, visibleIf: (vals) => vals.action === "move" },
+        ],
       });
-      if (cmd === null) return;
-      const c = cmd.trim();
+      if (cmdRes === null) return;
+      const c = cmdRes.action;
       try {
         let out;
         if (c === "delete") {
           out = await invoke("delete_shape", { docId: S.docId, page: S.currentPage, index: sh.index });
-        } else if (c.startsWith("recolor")) {
-          const nums = c.replace("recolor", "").split(",").map((x) => Number(x.trim()));
-          if (nums.length < 3 || nums.some((v) => isNaN(v))) { setStatus("recolor r,g,b"); return; }
-          out = await invoke("recolor_shape", { docId: S.docId, page: S.currentPage, index: sh.index, r: nums[0], g: nums[1], b: nums[2] });
-        } else if (c.startsWith("move")) {
-          const nums = c.replace("move", "").split(",").map((x) => Number(x.trim()));
-          if (nums.length < 2 || nums.some((v) => isNaN(v))) { setStatus("move dx,dy"); return; }
-          out = await invoke("move_shape", { docId: S.docId, page: S.currentPage, index: sh.index, dx: nums[0], dy: nums[1] });
+        } else if (c === "recolor") {
+          const rgb = hexToRgb01(hexToRgbHexNorm(cmdRes.color));
+          out = await invoke("recolor_shape", { docId: S.docId, page: S.currentPage, index: sh.index, r: rgb[0], g: rgb[1], b: rgb[2] });
+        } else if (c === "move") {
+          out = await invoke("move_shape", { docId: S.docId, page: S.currentPage, index: sh.index, dx: cmdRes.dx || 0, dy: cmdRes.dy || 0 });
         } else { setStatus("未知操作"); return; }
         await afterOp(out, "已修改图形");
         setTimeout(() => enterShapeEdit(), 350);
@@ -2495,6 +2909,8 @@ function renderDocInfoPanel() {
   UI.showPeek = setPeek;
   UI.toggleRibbon = () => applyRibbonMode(tabsBar.classList.contains("collapsed") ? "full" : "tabs");
   UI.ensureFullRibbon = () => { if (tabsBar.classList.contains("collapsed")) applyRibbonMode("full"); };
+  UI.refreshRibbonHeight = applyRibbonHeight;
+  UI.applyRibbonMode = applyRibbonMode;
   document.getElementById("ribbon-toggle").addEventListener("click", () => {});
 
   applyRibbonMode(localStorage.getItem("pdfstudio-ribbon-mode") || "full", false);
@@ -2712,6 +3128,10 @@ function renderDocInfoPanel() {
 
   /* ---------- Modal extras ---------- */
   document.getElementById("modal-close-x").onclick = () => document.getElementById("text-cancel").click();
+  document.getElementById("modal-fields").addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); document.getElementById("text-ok").click(); return; }
+    if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") { e.preventDefault(); e.stopPropagation(); document.getElementById("text-ok").click(); }
+  });
   document.getElementById("text-input").addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); document.getElementById("text-ok").click(); }
   });
@@ -3860,4 +4280,559 @@ function renderDocInfoPanel() {
     window.addEventListener(evt, hideTip, true);
   });
   document.addEventListener("scroll", hideTip, true);
+})();
+
+
+/* ============================================================
+   Canvas Region Selection & Office Interaction Plus
+   (Simplified Ribbon, Split Buttons, InfoBar)
+   ============================================================ */
+function pagePdfBounds(obj) {
+  const vp = obj.viewport;
+  const [ax, ay] = vp.convertToPdfPoint(0, 0);
+  const [bx, by] = vp.convertToPdfPoint(vp.width, vp.height);
+  return { minX: Math.min(ax, bx), minY: Math.min(ay, by), maxX: Math.max(ax, bx), maxY: Math.max(ay, by) };
+}
+
+function marginsFromRect(obj, rect) {
+  const b = pagePdfBounds(obj);
+  const r2 = (n) => Math.round(Math.max(0, n) * 10) / 10;
+  const x0 = Math.max(b.minX, Math.min(b.maxX, rect[0]));
+  const y0 = Math.max(b.minY, Math.min(b.maxY, rect[1]));
+  const x1 = Math.max(x0, Math.min(b.maxX, rect[0] + rect[2]));
+  const y1 = Math.max(y0, Math.min(b.maxY, rect[1] + rect[3]));
+  return {
+    left: r2(x0 - b.minX),
+    bottom: r2(y0 - b.minY),
+    right: r2(b.maxX - x1),
+    top: r2(b.maxY - y1),
+  };
+}
+
+let activeRegionCancel = null;
+
+function pickRegion(opts = {}) {
+  if (activeRegionCancel) activeRegionCancel();
+  return new Promise((resolve) => {
+    if (!S.pdf || !S.pageObjs.length) { resolve(null); return; }
+    if (S.tool !== "none") {
+      try { document.querySelector('#annotbar .tool[data-tool="none"]')?.click(); } catch {}
+    }
+
+    const mode = opts.mode || "rect";
+    const multi = !!opts.multi;
+    const showOk = !!opts.showOk || (multi && opts.showOk !== false);
+    const selected = [];
+    let lockedPage = null;
+    let finished = false;
+    const overlays = [];
+
+    const tb = document.createElement("div");
+    tb.id = "region-toolbar";
+    tb.innerHTML = `
+      <div class="rt-info">
+        <div class="rt-title"></div>
+        <div class="rt-hint"></div>
+        <div class="rt-live"></div>
+      </div>
+      <div class="rt-btns">
+        ${opts.extraLabel ? '<button type="button" class="office-secondary-btn rt-extra"></button>' : ""}
+        ${showOk ? '<button type="button" class="office-primary-btn rt-ok" disabled></button>' : ""}
+        <button type="button" class="office-secondary-btn rt-cancel">取消 (Esc)</button>
+      </div>`;
+    document.body.appendChild(tb);
+    tb.querySelector(".rt-title").textContent = opts.title || "框选区域";
+    tb.querySelector(".rt-hint").textContent = opts.hint || "在页面上按住左键拖动，Esc 取消";
+    const liveEl = tb.querySelector(".rt-live");
+    const okBtn = tb.querySelector(".rt-ok");
+    if (okBtn) okBtn.textContent = opts.okLabel || "确认";
+
+    const cleanup = () => {
+      overlays.forEach((o) => o.remove());
+      tb.remove();
+      window.removeEventListener("keydown", onKeyDown, true);
+      activeRegionCancel = null;
+      window.__regionPickActive = false;
+    };
+    const finish = (val) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve(val);
+    };
+    activeRegionCancel = () => finish(null);
+    window.__regionPickActive = true;
+
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        finish(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+
+    const toPdfPoint = (obj, overlay, clientX, clientY) => {
+      const r = overlay.getBoundingClientRect();
+      const vx = (clientX - r.left) * (obj.viewport.width / r.width);
+      const vy = (clientY - r.top) * (obj.viewport.height / r.height);
+      const [px, py] = obj.viewport.convertToPdfPoint(vx, vy);
+      return { vx, vy, px, py };
+    };
+
+    S.pageObjs.forEach((obj) => {
+      if (!obj.wrapper || !obj.wrapper.getBoundingClientRect().width) return;
+      const ov = document.createElement("div");
+      ov.className = "region-overlay";
+      ov.dataset.page = obj.pageNumber;
+      obj.wrapper.appendChild(ov);
+      overlays.push(ov);
+
+      if (mode === "point") {
+        const marker = document.createElement("div");
+        marker.className = "region-point-marker";
+        marker.style.display = "none";
+        ov.appendChild(marker);
+        ov.addEventListener("pointermove", (e) => {
+          const p = toPdfPoint(obj, ov, e.clientX, e.clientY);
+          const r = ov.getBoundingClientRect();
+          marker.style.display = "";
+          marker.style.left = ((e.clientX - r.left) * (obj.viewport.width / r.width)) + "px";
+          marker.style.top = ((e.clientY - r.top) * (obj.viewport.height / r.height)) + "px";
+          liveEl.textContent = `X ${p.px.toFixed(1)} pt, Y ${p.py.toFixed(1)} pt`;
+        });
+        ov.addEventListener("pointerleave", () => { marker.style.display = "none"; });
+        ov.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault(); e.stopPropagation();
+          const p = toPdfPoint(obj, ov, e.clientX, e.clientY);
+          finish({ page: obj.pageNumber, point: [Math.round(p.px * 10) / 10, Math.round(p.py * 10) / 10] });
+        });
+        return;
+      }
+
+      let curDrag = null;
+
+      const renderBoxRect = (boxEl, startVx, startVy, curVx, curVy, vp) => {
+        const left = Math.min(startVx, curVx);
+        const top = Math.min(startVy, curVy);
+        const w = Math.abs(curVx - startVx);
+        const h = Math.abs(curVy - startVy);
+        const scale = vp.width ? (vp.width / (vp.width)) : 1;
+        boxEl.style.left = left + "px";
+        boxEl.style.top = top + "px";
+        boxEl.style.width = w + "px";
+        boxEl.style.height = h + "px";
+        return { left, top, w, h };
+      };
+
+      ov.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || finished) return;
+        if (multi && lockedPage !== null && obj.pageNumber !== lockedPage) {
+          liveEl.textContent = `请在第 ${lockedPage} 页内继续框选（单批次限同一页）`;
+          return;
+        }
+        e.preventDefault(); e.stopPropagation();
+        try { ov.setPointerCapture(e.pointerId); } catch {}
+        const r = ov.getBoundingClientRect();
+        const startVx = (e.clientX - r.left) * (obj.viewport.width / r.width);
+        const startVy = (e.clientY - r.top) * (obj.viewport.height / r.height);
+        const p0 = obj.viewport.convertToPdfPoint(startVx, startVy);
+        const el = document.createElement("div");
+        el.className = "region-live-box";
+        const tag = document.createElement("div");
+        tag.className = "region-dim-tag";
+        el.appendChild(tag);
+        ov.appendChild(el);
+        curDrag = { pointerId: e.pointerId, startVx, startVy, startPx: p0[0], startPy: p0[1], el, tag, curRect: [p0[0], p0[1], 0, 0] };
+      });
+
+      ov.addEventListener("pointermove", (e) => {
+        if (!curDrag || e.pointerId !== curDrag.pointerId) return;
+        const p = toPdfPoint(obj, ov, e.clientX, e.clientY);
+        const wCss = Math.abs(p.vx - curDrag.startVx);
+        const hCss = Math.abs(p.vy - curDrag.startVy);
+        const leftCss = Math.min(curDrag.startVx, p.vx);
+        const topCss = Math.min(curDrag.startVy, p.vy);
+        // Render in CSS pixels relative to overlay (viewport CSS size equals overlay rect size)
+        const cssFactor = ov.getBoundingClientRect().width ? (ov.getBoundingClientRect().width / obj.viewport.width) : 1;
+        curDrag.el.style.left = (leftCss * cssFactor) + "px";
+        curDrag.el.style.top = (topCss * cssFactor) + "px";
+        curDrag.el.style.width = (wCss * cssFactor) + "px";
+        curDrag.el.style.height = (hCss * cssFactor) + "px";
+
+        const rx = Math.min(curDrag.startPx, p.px);
+        const ry = Math.min(curDrag.startPy, p.py);
+        const rw = Math.abs(p.px - curDrag.startPx);
+        const rh = Math.abs(p.py - curDrag.startPy);
+        curDrag.curRect = [rx, ry, rw, rh];
+        const tagText = `${Math.round(rw)} × ${Math.round(rh)} pt`;
+        curDrag.tag.textContent = tagText;
+        liveEl.textContent = opts.formatLive ? opts.formatLive(curDrag.curRect, obj.pageNumber) : tagText;
+      });
+
+      const endDrag = (e, cancelled) => {
+        if (!curDrag || (e && e.pointerId !== curDrag.pointerId)) return;
+        try { ov.releasePointerCapture(curDrag.pointerId); } catch {}
+        const d = curDrag;
+        curDrag = null;
+        const [rx, ry, rw, rh] = d.curRect;
+        const round1 = (n) => Math.round(n * 10) / 10;
+        if (cancelled || rw < 4 || rh < 4) {
+          d.el.remove();
+          return;
+        }
+        const rect = [round1(rx), round1(ry), round1(rw), round1(rh)];
+        if (mode === "point") { finish({ page: obj.pageNumber, point: [rect[0], rect[1]] }); return; }
+        if (multi) {
+          lockedPage = obj.pageNumber;
+          d.el.className = "region-done-box";
+          d.tag.remove();
+          d.el.dataset.idx = String(selected.length + 1);
+          const del = document.createElement("button");
+          del.type = "button";
+          del.className = "rb-del";
+          del.textContent = "×";
+          del.title = "移除此选区";
+          del.onclick = (ev) => {
+            ev.stopPropagation();
+            const idx = selected.indexOf(recEntry);
+            if (idx >= 0) selected.splice(idx, 1);
+            d.el.remove();
+            selected.forEach((entry, i) => { entry.el.dataset.idx = String(i + 1); });
+            if (okBtn) okBtn.disabled = selected.length === 0;
+            liveEl.textContent = `已框选 ${selected.length} 处区域`;
+            if (!selected.length) lockedPage = null;
+          };
+          const recEntry = { rect, page: obj.pageNumber, el: d.el };
+          selected.push(recEntry);
+          d.el.appendChild(del);
+          if (okBtn) okBtn.disabled = false;
+          liveEl.textContent = `已框选 ${selected.length} 处区域`;
+          return;
+        }
+        finish({ page: obj.pageNumber, rects: [rect] });
+      };
+      ov.addEventListener("pointerup", (e) => endDrag(e, false));
+      ov.addEventListener("pointercancel", (e) => endDrag(e, true));
+    });
+
+    if (okBtn) {
+      okBtn.onclick = () => {
+        if (!selected.length) return;
+        finish({ page: selected[0].page, rects: selected.map((s) => s.rect) });
+      };
+    }
+    tb.querySelector(".rt-cancel").onclick = () => finish(null);
+    const exBtn = tb.querySelector(".rt-extra");
+    if (exBtn) {
+      exBtn.textContent = opts.extraLabel;
+      exBtn.onclick = () => {
+        const cb = opts.onExtra;
+        finish(null);
+        if (typeof cb === "function") setTimeout(() => cb(), 30);
+      };
+    }
+  });
+}
+
+(function officeInteractionPlus() {
+  const $id = (id) => document.getElementById(id);
+
+  /* ---------------- 1. Office InfoBar API ---------------- */
+  const ibEl = $id("office-infobar");
+  const ibText = $id("ib-text");
+  const ibAction = $id("ib-action");
+  const ibClose = $id("ib-close");
+  const hideInfoBar = () => ibEl && ibEl.classList.add("hidden");
+  const showInfoBar = (text, opts = {}) => {
+    if (!ibEl) return;
+    ibText.textContent = text || "";
+    ibEl.classList.toggle("warn", opts.kind === "warn");
+    ibEl.classList.remove("hidden");
+    if (opts.actionLabel) {
+      ibAction.textContent = opts.actionLabel;
+      ibAction.style.display = "";
+      ibAction.onclick = () => { if (typeof opts.onAction === "function") opts.onAction(); };
+    } else {
+      ibAction.style.display = "none";
+      ibAction.onclick = null;
+    }
+  };
+  UI.showInfoBar = showInfoBar;
+  UI.hideInfoBar = hideInfoBar;
+  if (ibClose) ibClose.onclick = hideInfoBar;
+
+  /* ---------------- 2. Simplified Ribbon ---------------- */
+  const simpStrip = $id("simplified-strip");
+  const simpMenu = document.createElement("div");
+  simpMenu.id = "simp-group-menu";
+  document.body.appendChild(simpMenu);
+  let simpOpenBtn = null;
+
+  const closeSimpMenu = () => {
+    simpMenu.classList.remove("open");
+    if (simpOpenBtn) simpOpenBtn.classList.remove("open");
+    simpOpenBtn = null;
+  };
+
+  const makeMenuRow = (label, fn, iconHref, kbdText) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "menu-row";
+    b.innerHTML = (iconHref ? `<span class="mi-ic"><svg class="ic"><use href="${iconHref}"/></svg></span>` : "") +
+      `<span class="mi-label"></span>${kbdText ? `<span class="mi-kbd"></span>` : ""}`;
+    b.querySelector(".mi-label").textContent = label;
+    if (kbdText) b.querySelector(".mi-kbd").textContent = kbdText;
+    b.onclick = (ev) => { ev.stopPropagation(); closeSimpMenu(); closeSplitMenu(); fn(); };
+    return b;
+  };
+
+  const getGroupButtons = (g) => {
+    return [...g.querySelectorAll("button.rbig, button.rsm")].filter((b) => {
+      if (b.classList.contains("swatch") || b.classList.contains("rg-launcher")) return false;
+      if (b.closest(".rb-caret")) return false;
+      if (b.closest('[style*="display: none"]')) return false;
+      if (b.style.display === "none") return false;
+      return true;
+    });
+  };
+
+  const buildSimplifiedStrip = () => {
+    if (!simpStrip) return;
+    simpStrip.innerHTML = "";
+    closeSimpMenu();
+    if (document.body.dataset.ribbonLayout !== "simplified") return;
+    const panel = document.querySelector(".rpanel.active");
+    if (!panel) return;
+
+    panel.querySelectorAll(".rgroup").forEach((g) => {
+      const label = g.querySelector(".rglabel")?.textContent.trim() || "命令";
+      const btns = getGroupButtons(g);
+      const swatches = [...g.querySelectorAll(".swatch[data-swatch-color]")];
+
+      if (btns.length === 0 && swatches.length === 0) return;
+
+      // 1-2 simple command buttons without extra non-button controls render inline like Office Simplified Ribbon
+      const hasOtherControls = !!g.querySelector("input:not([type='color']), select, textarea");
+      if (btns.length >= 1 && btns.length <= 2 && !hasOtherControls && swatches.length === 0) {
+        btns.forEach((orig) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "simp-cmd-btn" + (orig.classList.contains("active") ? " active" : "");
+          const use = orig.querySelector("use");
+          const icon = use ? use.getAttribute("href") : "#i-ribbon";
+          const lbl = orig.querySelector("span:not(.rb-caret)")?.textContent.trim() || orig.textContent.trim();
+          b.innerHTML = `<svg class="ic"><use href="${icon}"/></svg><span></span>`;
+          b.querySelector("span").textContent = lbl;
+          b.onclick = () => { orig.click(); setTimeout(buildSimplifiedStrip, 30); };
+          simpStrip.appendChild(b);
+        });
+        simpStrip.insertAdjacentHTML("beforeend", '<span class="simp-sep"></span>');
+        return;
+      }
+
+      const gb = document.createElement("button");
+      gb.type = "button";
+      gb.className = "simp-group-btn";
+      const firstUse = btns[0]?.querySelector("use");
+      const icon = firstUse ? firstUse.getAttribute("href") : "#i-ribbon";
+      gb.innerHTML = `<svg class="ic"><use href="${icon}"/></svg><span class="simp-lbl"></span><svg class="ic simp-caret"><use href="#i-chevron"/></svg>`;
+      gb.querySelector(".simp-lbl").textContent = label;
+      gb.onclick = (e) => {
+        e.stopPropagation();
+        if (simpOpenBtn === gb && simpMenu.classList.contains("open")) { closeSimpMenu(); return; }
+        closeSplitMenu();
+        closeSimpMenu();
+        simpOpenBtn = gb;
+        gb.classList.add("open");
+        simpMenu.innerHTML = "";
+
+        if (swatches.length) {
+          const grid = document.createElement("div");
+          grid.className = "simp-swatch-grid";
+          swatches.forEach((sw) => {
+            const sb = document.createElement("button");
+            sb.type = "button";
+            sb.className = "sw";
+            sb.style.background = sw.dataset.swatchColor;
+            sb.title = sw.dataset.tipTitle || sw.title || sw.dataset.swatchColor;
+            sb.onclick = (ev) => { ev.stopPropagation(); sw.click(); closeSimpMenu(); };
+            grid.appendChild(sb);
+          });
+          simpMenu.appendChild(grid);
+        }
+        btns.forEach((orig) => {
+          const use = orig.querySelector("use");
+          const iconHref = use ? use.getAttribute("href") : "#i-ribbon";
+          const lbl = orig.querySelector("span:not(.rb-caret)")?.textContent.trim() || orig.textContent.trim();
+          const row = makeMenuRow(lbl, () => { orig.click(); setTimeout(buildSimplifiedStrip, 30); }, iconHref);
+          row.classList.toggle("active", orig.classList.contains("active"));
+          simpMenu.appendChild(row);
+        });
+        simpMenu.classList.add("open");
+        const r = gb.getBoundingClientRect();
+        const mw = simpMenu.offsetWidth || 250;
+        const mh = simpMenu.offsetHeight || 200;
+        simpMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8)) + "px";
+        simpMenu.style.top = (r.bottom + mh + 8 > window.innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + "px";
+      };
+      simpStrip.appendChild(gb);
+    });
+    requestAnimationFrame(() => { if (UI.refreshRibbonHeight) UI.refreshRibbonHeight(); });
+  };
+
+  const applyRibbonLayout = (mode, persist = true) => {
+    if (!["classic", "simplified"].includes(mode)) mode = "classic";
+    document.body.dataset.ribbonLayout = mode;
+    document.querySelectorAll("#ribbon-display-menu [data-rlayout]").forEach((b) => {
+      const on = b.dataset.rlayout === mode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      const chk = b.querySelector(".mi-check");
+      if (chk) chk.textContent = on ? "✓" : "";
+    });
+    document.querySelectorAll("[data-rlayout-opt]").forEach((b) => b.classList.toggle("active", b.dataset.rlayoutOpt === mode));
+    if (persist) { try { localStorage.setItem("pdfstudio-ribbon-layout", mode); } catch {} }
+    closeSimpMenu();
+    buildSimplifiedStrip();
+    if (UI.refreshRibbonHeight) requestAnimationFrame(() => UI.refreshRibbonHeight());
+    if (persist) setStatus(mode === "simplified" ? "已切换到简化功能区（单行下拉布局）" : "已切换到经典功能区");
+  };
+  UI.setRibbonLayout = applyRibbonLayout;
+  window.getRibbonLayout = () => document.body.dataset.ribbonLayout || "classic";
+
+  document.querySelectorAll("[data-rlayout]").forEach((b) => {
+    b.onclick = () => {
+      applyRibbonLayout(b.dataset.rlayout);
+      // Keep ribbon display menu open behavior consistent? Office closes display menu on mode selection
+      $id("ribbon-display-menu")?.classList.remove("open");
+      const db = $id("ribbon-display-btn");
+      if (db) { db.classList.remove("active"); db.setAttribute("aria-expanded", "false"); }
+    };
+  });
+  document.querySelectorAll("[data-rlayout-opt]").forEach((b) => { b.onclick = () => applyRibbonLayout(b.dataset.rlayoutOpt); });
+
+  applyRibbonLayout(localStorage.getItem("pdfstudio-ribbon-layout") || "classic", false);
+
+  document.querySelectorAll(".rpanel").forEach((p) => {
+    new MutationObserver(() => { if (document.body.dataset.ribbonLayout === "simplified") buildSimplifiedStrip(); })
+      .observe(p, { attributes: true, attributeFilter: ["class"] });
+  });
+  document.addEventListener("click", (e) => {
+    if (!simpMenu.contains(e.target) && !(e.target.closest && e.target.closest(".simp-group-btn"))) closeSimpMenu();
+  });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSimpMenu(); }, true);
+
+  /* ---------------- 3. Split / Dropdown buttons on classic ribbon ---------------- */
+  const splitMenu = document.createElement("div");
+  splitMenu.id = "split-menu";
+  document.body.appendChild(splitMenu);
+  let splitBtnRef = null;
+
+  function closeSplitMenu() {
+    splitMenu.classList.remove("open");
+    splitBtnRef = null;
+  }
+
+  const openSplitMenu = (btn, items) => {
+    splitMenu.innerHTML = "";
+    items.forEach((it) => {
+      if (it === "-") { splitMenu.appendChild(Object.assign(document.createElement("div"), { className: "sep" })); return; }
+      if (it.heading) {
+        const cap = document.createElement("div");
+        cap.className = "menu-caption";
+        cap.textContent = it.heading;
+        splitMenu.appendChild(cap);
+        return;
+      }
+      splitMenu.appendChild(makeMenuRow(it.label, it.run, it.icon, it.kbd));
+    });
+    splitMenu.classList.add("open");
+    const r = btn.getBoundingClientRect();
+    const mw = splitMenu.offsetWidth || 240;
+    const mh = splitMenu.offsetHeight || 200;
+    splitMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8)) + "px";
+    splitMenu.style.top = (r.bottom + mh + 8 > window.innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + "px";
+    splitBtnRef = btn;
+  };
+
+  const attachSplit = (btn, buildItems) => {
+    if (!btn || btn.querySelector(".rb-caret")) return;
+    const c = document.createElement("span");
+    c.className = "rb-caret";
+    c.setAttribute("aria-hidden", "true");
+    c.innerHTML = '<svg class="ic" viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:1.8"><path d="M6 9l6 6 6-6"/></svg>';
+    c.onclick = (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (splitMenu.classList.contains("open") && splitBtnRef === btn) { closeSplitMenu(); return; }
+      closeSimpMenu();
+      openSplitMenu(btn, buildItems());
+    };
+    btn.classList.add("has-split");
+    btn.appendChild(c);
+  };
+
+  attachSplit($id("btn-open"), () => {
+    const items = [
+      { label: "打开 PDF…", icon: "#i-open", kbd: "Ctrl+O", run: () => openFile() },
+    ];
+    const rec = getRecent().slice(0, 4);
+    if (rec.length) {
+      items.push({ heading: "最近使用" });
+      rec.forEach((it) => {
+        items.push({ label: it.name || it.path.split(/[\\/]/).pop(), icon: "#i-filepdf", run: () => { UI.closeBackstage(); openPath(it.path); } });
+      });
+    }
+    items.push("-", { label: "打开与最近列表…", icon: "#i-ribbon", run: () => UI.openBackstagePage("open") });
+    return items;
+  });
+
+  attachSplit($id("btn-save-as"), () => [
+    { label: "另存为 PDF（后台设置）", icon: "#i-saveas", run: () => UI.openBackstagePage("saveas") },
+    "-",
+    { label: "导出文本 (.txt)…", icon: "#i-text", run: () => $id("btn-export-text")?.click() },
+    { label: "PDF/A 归档预处理", icon: "#i-shield", run: () => $id("btn-pdfa")?.click() },
+  ]);
+
+  attachSplit($id("btn-print"), () => [
+    { label: "打印预览与页码设置…", icon: "#i-print", kbd: "Ctrl+P", run: () => UI.openBackstagePage("print") },
+    { label: "仅打印当前页…", icon: "#i-single", run: () => {
+      const r = document.querySelector('input[name="print-range"][value="current"]');
+      if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); }
+      UI.openBackstagePage("print");
+    } },
+  ]);
+
+  attachSplit($id("btn-crop"), () => [
+    { label: "在画布上框选保留区域", icon: "#i-crop", run: () => cropByCanvas() },
+    { label: "输入四周边距数值 (pt)…", icon: "#i-settings", run: () => openCropMarginsDialog() },
+  ]);
+
+  attachSplit($id("btn-redact"), () => [
+    { label: "在画布上连续框选涂黑", icon: "#i-redact", run: () => redactByCanvas() },
+    { label: "手动输入区域坐标…", icon: "#i-settings", run: () => openManualRedactDialog() },
+  ]);
+
+  attachSplit($id("btn-fit"), () => [
+    ...[50, 75, 100, 150, 200, 300].map((pct) => ({ label: `缩放到 ${pct}%`, icon: "#i-fit", run: () => setScale(pct / 100) })),
+    "-",
+    { label: "适合窗口宽度", icon: "#i-fit", run: () => $id("btn-fit")?.click() },
+    { label: "整页适屏显示", icon: "#i-fitpage", run: () => $id("btn-view-fitpage-home")?.click() },
+  ]);
+
+  document.addEventListener("click", (e) => {
+    if (!splitMenu.contains(e.target) && !(e.target.closest && e.target.closest(".rb-caret"))) closeSplitMenu();
+  });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSplitMenu(); }, true);
+  window.addEventListener("scroll", () => { closeSplitMenu(); closeSimpMenu(); }, true);
+  window.addEventListener("resize", () => { closeSplitMenu(); closeSimpMenu(); });
+
+  // Ensure keyboard shortcuts do not fire while region selection active
+  window.addEventListener("keydown", (e) => {
+    if (window.__regionPickActive && e.key !== "Escape") {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopImmediatePropagation();
+    }
+  }, true);
 })();
