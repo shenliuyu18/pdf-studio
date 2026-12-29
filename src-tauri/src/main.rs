@@ -14,7 +14,7 @@ use pdf_core::annotate::Annotation;
 use pdf_core::{EncryptOptions, PdfInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use pdfium_render::prelude::*;
@@ -327,35 +327,108 @@ fn verify_document(state: State<AppState>, doc_id: u64, sig_path: String) -> Res
     pdf_core::verify_bytes(&bytes, &blob).map_err(estr)
 }
 
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.contains(&dir) {
+        dirs.push(dir);
+    }
+}
+
+/// Candidate tessdata directories, ordered by priority.
+fn candidate_tessdata_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        push_unique_dir(&mut dirs, PathBuf::from(local).join("PDFStudio").join("tessdata"));
+    }
+    if let Some(prefix) = std::env::var_os("TESSDATA_PREFIX").map(PathBuf::from) {
+        push_unique_dir(&mut dirs, prefix.clone());
+        push_unique_dir(&mut dirs, prefix.join("tessdata"));
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for bin in std::env::split_paths(&path_var) {
+            if bin.join("tesseract.exe").is_file() || bin.join("tesseract").is_file() {
+                push_unique_dir(&mut dirs, bin.join("tessdata"));
+                if let Some(parent) = bin.parent() {
+                    push_unique_dir(&mut dirs, parent.join("tessdata"));
+                    push_unique_dir(&mut dirs, parent.join("share").join("tessdata"));
+                }
+            }
+        }
+    }
+    for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Ok(v) = std::env::var(key) {
+            push_unique_dir(&mut dirs, PathBuf::from(v).join("Tesseract-OCR").join("tessdata"));
+        }
+    }
+    dirs
+}
+
+/// First candidate directory containing both chi_sim and eng traineddata.
+fn find_chinese_tessdata_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .find(|d| d.join("chi_sim.traineddata").is_file() && d.join("eng.traineddata").is_file())
+        .cloned()
+}
+
+/// Ordered `(lang, tessdata_dir)` attempts. Chinese primary (`chi_sim+eng`) is tried
+/// first when a pack is found, then default-path lookup, then plain English fallback.
+fn ocr_attempts(chinese_td: Option<&Path>) -> Vec<(String, Option<PathBuf>)> {
+    let mut attempts: Vec<(String, Option<PathBuf>)> = Vec::new();
+    if let Some(td) = chinese_td {
+        attempts.push(("chi_sim+eng".to_string(), Some(td.to_path_buf())));
+    }
+    attempts.push(("chi_sim+eng".to_string(), None));
+    attempts.push(("eng".to_string(), None));
+    attempts
+}
+
 #[tauri::command]
 fn ocr_page(state: State<AppState>, doc_id: u64, page: u32, png_base64: String, img_w: u32, img_h: u32) -> Result<String, String> {
     use std::process::Command;
+    static OCR_SEQ: AtomicU64 = AtomicU64::new(0);
     let png = B64.decode(png_base64.as_bytes()).map_err(estr)?;
-    let stem = format!("pdfstudio_ocr_{}", std::process::id());
+    let seq = OCR_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stem = format!("pdfstudio_ocr_{}_{}", std::process::id(), seq);
     let img_path = std::env::temp_dir().join(format!("{stem}.png"));
     let cfg_path = std::env::temp_dir().join(format!("{stem}.cfg"));
     std::fs::write(&img_path, &png).map_err(estr)?;
     // Self-contained TSV output config (portable tesseract may lack tessdata/configs on PATH).
-    std::fs::write(&cfg_path, "tessedit_create_tsv 1").map_err(estr)?;
-    let local_td = std::env::var("LOCALAPPDATA").ok().map(|d| std::path::PathBuf::from(d).join("PDFStudio").join("tessdata"));
-    let has_chi = local_td.as_ref().map(|d| d.join("chi_sim.traineddata").exists()).unwrap_or(false);
-    let mk = |lang: &str, td: Option<&std::path::PathBuf>| {
+    if let Err(e) = std::fs::write(&cfg_path, "tessedit_create_tsv 1") {
+        let _ = std::fs::remove_file(&img_path);
+        return Err(e.to_string());
+    }
+    let chinese_td = find_chinese_tessdata_in(&candidate_tessdata_dirs());
+    let mk = |lang: &str, td: Option<&Path>| {
         let mut c = Command::new("tesseract");
-        c.arg(&img_path).arg("stdout").arg("-l").arg(lang).arg(&cfg_path);
-        if let Some(d) = td { c.env("TESSDATA_PREFIX", d); }
+        c.arg(&img_path).arg("stdout");
+        if let Some(d) = td {
+            c.arg("--tessdata-dir").arg(d);
+        }
+        c.arg("-l").arg(lang).arg(&cfg_path);
         c
     };
-    let mut output = if has_chi {
-        mk("eng+chi_sim", local_td.as_ref()).output()
-    } else {
-        mk("eng", None).output()
-    }
-    .map_err(|e| format!("未找到 tesseract（请安装 Tesseract-OCR 并加入 PATH）: {e}"))?;
-    if !output.status.success() && has_chi {
-        output = mk("eng", None).output().map_err(|e| format!("tesseract 运行失败: {e}"))?;
+    let mut last_output: Option<std::process::Output> = None;
+    for (idx, (lang, td)) in ocr_attempts(chinese_td.as_deref()).into_iter().enumerate() {
+        let out = match mk(&lang, td.as_deref()).output() {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = std::fs::remove_file(&img_path);
+                let _ = std::fs::remove_file(&cfg_path);
+                return Err(if idx == 0 {
+                    format!("未找到 tesseract（请安装 Tesseract-OCR 并加入 PATH）: {e}")
+                } else {
+                    format!("tesseract 运行失败: {e}")
+                });
+            }
+        };
+        if out.status.success() {
+            last_output = Some(out);
+            break;
+        }
+        last_output = Some(out);
     }
     let _ = std::fs::remove_file(&img_path);
     let _ = std::fs::remove_file(&cfg_path);
+    let output = last_output.ok_or_else(|| "tesseract 未执行".to_string())?;
     if !output.status.success() {
         return Err(format!("tesseract 执行失败: {}", String::from_utf8_lossy(&output.stderr)));
     }
@@ -904,4 +977,52 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running PDF Studio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chinese_tessdata_prefers_first_complete_dir() {
+        let base = std::env::temp_dir().join(format!("pdfstudio_tess_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let only_chi = base.join("only_chi");
+        let both1 = base.join("both1");
+        let both2 = base.join("both2");
+        for d in [&only_chi, &both1, &both2] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(only_chi.join("chi_sim.traineddata"), b"x").unwrap();
+        for d in [&both1, &both2] {
+            std::fs::write(d.join("chi_sim.traineddata"), b"x").unwrap();
+            std::fs::write(d.join("eng.traineddata"), b"x").unwrap();
+        }
+        let found = find_chinese_tessdata_in(&[only_chi, both1.clone(), both2]);
+        assert_eq!(found, Some(both1));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn chinese_tessdata_returns_none_when_absent() {
+        let dirs = vec![std::env::temp_dir().join(format!("pdfstudio_no_tessdata_{}", std::process::id()))];
+        assert_eq!(find_chinese_tessdata_in(&dirs), None);
+    }
+
+    #[test]
+    fn ocr_attempts_prioritize_chinese_then_fallback() {
+        let attempts = ocr_attempts(Some(Path::new("C:\\tessdata")));
+        assert_eq!(attempts.len(), 3);
+        assert_eq!(attempts[0].0, "chi_sim+eng");
+        assert_eq!(attempts[0].1, Some(PathBuf::from("C:\\tessdata")));
+        assert_eq!(attempts[1].0, "chi_sim+eng");
+        assert_eq!(attempts[1].1, None);
+        assert_eq!(attempts[2].0, "eng");
+        assert_eq!(attempts[2].1, None);
+
+        let fallback = ocr_attempts(None);
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(fallback[0], ("chi_sim+eng".to_string(), None));
+        assert_eq!(fallback[1], ("eng".to_string(), None));
+    }
 }
