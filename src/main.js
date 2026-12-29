@@ -79,6 +79,8 @@ function refreshTitleBar() {
   document.title = name ? `${name}${S.dirty ? " •" : ""} - PDF Studio` : "PDF Studio";
   const st = document.getElementById("doc-save-state");
   if (st) st.textContent = S.filePath ? (S.dirty ? "有未保存更改" : "已保存到本地") : "";
+  const bsTitle = document.getElementById("bs-doc-title");
+  if (bsTitle) bsTitle.textContent = name ? `${name} - PDF Studio` : "PDF Studio";
   const sbEng = document.getElementById("sb-engine");
   if (sbEng) sbEng.textContent = S.nativeRender && S.pdfiumReady ? "PDFium" : "pdf.js";
 }
@@ -409,7 +411,7 @@ function scrollToPage(p) {
 }
 
 function updatePageLabel() {
-  $("#page-label").textContent = S.numPages ? `${S.currentPage} / ${S.numPages}` : "-";
+  $("#page-label").textContent = S.numPages ? `第 ${S.currentPage} 页，共 ${S.numPages} 页` : "-";
   document.querySelectorAll(".thumb").forEach((t) => {
     t.classList.toggle("active", Number(t.dataset.page) === S.currentPage);
   });
@@ -1441,8 +1443,8 @@ function refreshBookmarks() {
     if (!act) { ind.style.width = "0px"; return; }
     const br = bar.getBoundingClientRect();
     const r = act.getBoundingClientRect();
-    ind.style.left = (r.left - br.left) + "px";
-    ind.style.width = r.width + "px";
+    ind.style.left = (r.left - br.left + 13) + "px";
+    ind.style.width = Math.max(10, r.width - 26) + "px";
   };
   const activateTab = (name) => {
     document.querySelectorAll(".rtab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
@@ -2252,7 +2254,7 @@ document.getElementById("btn-copytext").onclick = async () => {
    ============================================================ */
 function getSavedOfficeTheme() {
   const m = localStorage.getItem("pdfstudio-office-theme");
-  if (["colorful", "dark", "black", "system"].includes(m)) return m;
+  if (["colorful", "white", "dark", "black", "system"].includes(m)) return m;
   return localStorage.getItem("pdfstudio-theme") === "dark" ? "dark" : "colorful";
 }
 function effectiveOfficeTheme(mode) {
@@ -2262,12 +2264,12 @@ function effectiveOfficeTheme(mode) {
   return mode;
 }
 function applyOfficeTheme(mode) {
-  const m = ["colorful", "dark", "black", "system"].includes(mode) ? mode : "colorful";
+  const m = ["colorful", "white", "dark", "black", "system"].includes(mode) ? mode : "colorful";
   const eff = effectiveOfficeTheme(m);
   document.body.dataset.officeTheme = eff;
-  document.body.classList.toggle("dark", eff !== "colorful");
+  document.body.classList.toggle("dark", eff === "dark" || eff === "black");
   localStorage.setItem("pdfstudio-office-theme", m);
-  localStorage.setItem("pdfstudio-theme", eff === "colorful" ? "light" : "dark");
+  localStorage.setItem("pdfstudio-theme", (eff === "colorful" || eff === "white") ? "light" : "dark");
   document.querySelectorAll("[data-theme-opt]").forEach((b) => b.classList.toggle("active", b.dataset.themeOpt === m));
   document.querySelectorAll("[data-theme-chip]").forEach((b) => b.classList.toggle("active", b.dataset.themeChip === eff));
 }
@@ -2295,44 +2297,91 @@ function recordRecent(path) {
     localStorage.setItem("pdfstudio-recent", JSON.stringify(rest.slice(0, 10)));
   } catch { /* storage full or disabled */ }
 }
-function renderRecents() {
-  const items = getRecent();
+function getPinnedRecents() {
+  try { return JSON.parse(localStorage.getItem("pdfstudio-pinned-recents") || "[]"); } catch { return []; }
+}
+function togglePinnedRecent(path) {
+  const cur = getPinnedRecents();
+  const next = cur.includes(path) ? cur.filter((p) => p !== path) : [path, ...cur];
+  try { localStorage.setItem("pdfstudio-pinned-recents", JSON.stringify(next)); } catch {}
+  renderRecents();
+}
+function formatRecentLocation(path) {
+  const norm = String(path || "").replace(/\//g, "\\");
+  const idx = norm.lastIndexOf("\\");
+  const dir = idx >= 0 ? norm.slice(0, idx) : "";
+  const parts = dir.split("\\").filter(Boolean).filter((x) => !/^[A-Za-z]:$/.test(x));
+  const friendly = parts.filter((x) => x.toLowerCase() !== "users").map((x) => x === "Desktop" ? "桌面" : x === "Documents" ? "文档" : x);
+  // Drop leading account name folder when present after dropping "Users"
+  if (friendly.length > 1 && !["桌面", "文档", "下载", "Qoder", "WorkBuddy"].includes(friendly[0])) friendly.shift();
+  const out = friendly.slice(-4);
+  return out.length ? out.join(" » ") : "此电脑";
+}
+function renderRecentListInto(list, items, pinned) {
+  if (!list) return;
+  list.innerHTML = "";
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "pempty";
+    empty.textContent = "暂无最近打开的文档。点击「浏览此电脑」打开你的第一个 PDF。";
+    list.appendChild(empty);
+    return;
+  }
   const fmtTime = (t) => {
     if (!t) return "";
     const d = new Date(t);
-    return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    if (sameDay) return hm;
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
   };
-  const list = document.getElementById("bs-recent-list");
-  if (list) {
-    list.innerHTML = "";
-    if (!items.length) {
-      const empty = document.createElement("div");
-      empty.className = "pempty";
-      empty.textContent = "暂无最近打开的文档。点击上方“浏览此电脑”打开你的第一个 PDF。";
-      list.appendChild(empty);
-    } else {
-      items.forEach((it) => {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "recent-item";
-        row.title = it.path;
-        row.innerHTML = '<span class="recent-ic"><svg class="ic"><use href="#i-filepdf"/></svg></span>';
-        const meta = document.createElement("span");
-        meta.className = "recent-meta";
-        const nm = document.createElement("span"); nm.className = "recent-name"; nm.textContent = it.name || it.path.split(/[\\/]/).pop();
-        const pth = document.createElement("span"); pth.className = "recent-path"; pth.textContent = it.path;
-        meta.appendChild(nm); meta.appendChild(pth);
-        const tm = document.createElement("span"); tm.className = "recent-time"; tm.textContent = fmtTime(it.time);
-        row.appendChild(meta); row.appendChild(tm);
-        row.onclick = () => { UI.closeBackstage && UI.closeBackstage(); openPath(it.path); };
-        list.appendChild(row);
-      });
-    }
-  }
+  items.forEach((it) => {
+    const row = document.createElement("div");
+    row.className = "recent-item";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.setAttribute("aria-label", `打开 ${it.name || it.path}`);
+    row.innerHTML = '<span class="recent-ic"><svg class="ic"><use href="#i-filepdf"/></svg></span>';
+    const meta = document.createElement("span");
+    meta.className = "recent-meta";
+    const nm = document.createElement("span"); nm.className = "recent-name"; nm.textContent = it.name || it.path.split(/[\\/]/).pop();
+    const pth = document.createElement("span"); pth.className = "recent-path"; pth.textContent = formatRecentLocation(it.path);
+    meta.appendChild(nm); meta.appendChild(pth);
+    const tm = document.createElement("span"); tm.className = "recent-time"; tm.textContent = fmtTime(it.time);
+    row.appendChild(meta); row.appendChild(tm);
+    const pinBtn = document.createElement("button");
+    pinBtn.type = "button";
+    const isPinned = pinned.includes(it.path);
+    pinBtn.className = "recent-pin-btn" + (isPinned ? " pinned" : "");
+    pinBtn.title = isPinned ? "取消固定" : "固定到列表顶部";
+    pinBtn.innerHTML = '<svg class="ic"><use href="#i-pin"/></svg>';
+    pinBtn.onclick = (ev) => { ev.stopPropagation(); togglePinnedRecent(it.path); };
+    row.appendChild(pinBtn);
+    row.onclick = () => { UI.closeBackstage && UI.closeBackstage(); openPath(it.path); };
+    row.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); row.click(); }
+    };
+    list.appendChild(row);
+  });
+}
+function renderRecents() {
+  const all = getRecent();
+  const pinned = getPinnedRecents();
+  const tab = UI.recentTab || "recent";
+  const sorted = tab === "pinned"
+    ? pinned.map((p) => all.find((x) => x.path === p) || { path: p, name: p.split(/[\\/]/).pop(), time: 0 })
+    : all;
+  document.querySelectorAll("#bs-tab-recent, #bs-tab-pinned").forEach((b) => {
+    b.classList.toggle("active", (b.dataset.rtab || "recent") === tab);
+  });
+  renderRecentListInto(document.getElementById("bs-recent-list"), sorted, pinned);
+  renderRecentListInto(document.getElementById("bs-open-recent-list"), all, pinned);
+
   const chips = document.getElementById("empty-recents");
   if (chips) {
     chips.innerHTML = "";
-    items.slice(0, 4).forEach((it) => {
+    all.slice(0, 4).forEach((it) => {
       const c = document.createElement("button");
       c.type = "button";
       c.className = "recent-chip";
@@ -2964,8 +3013,8 @@ function renderDocInfoPanel() {
     if (!ind || !act) return;
     const br = tabsBar.getBoundingClientRect();
     const r = act.getBoundingClientRect();
-    ind.style.left = (r.left - br.left) + "px";
-    ind.style.width = r.width + "px";
+    ind.style.left = (r.left - br.left + 13) + "px";
+    ind.style.width = Math.max(10, r.width - 26) + "px";
   };
   const indObs = new ResizeObserver(() => requestAnimationFrame(syncTabIndicator));
   indObs.observe(tabsBar);
@@ -3476,3 +3525,339 @@ function renderDocInfoPanel() {
   };
 })();
 
+
+
+/* ============================================================
+   Local Office Reference Shell — ScreenTips, launchers, tab-row actions,
+   pin ribbon, backstage account/close/open behaviors
+   ============================================================ */
+(function officeLocalShell() {
+  const $id = (id) => document.getElementById(id);
+
+  // Initial empty-state markup for "关闭当前文档" restore
+  const emptyHintHtml = $id("empty-hint") ? $id("empty-hint").outerHTML : '<div id="empty-hint"><div class="big">PDF Studio</div><button id="btn-empty-open" class="office-primary-btn">打开 PDF 文件</button></div>';
+
+  const updateGreeting = () => {
+    const el = $id("bs-greeting");
+    if (!el) return;
+    const h = new Date().getHours();
+    el.textContent = h >= 5 && h < 12 ? "上午好" : h >= 12 && h < 18 ? "下午好" : "晚上好";
+  };
+  updateGreeting();
+
+  ["bs-tab-recent", "bs-tab-pinned"].forEach((id) => {
+    const b = $id(id);
+    if (b) b.onclick = () => { UI.recentTab = b.dataset.rtab || "recent"; renderRecents(); };
+  });
+  renderRecents();
+
+  // Backstage window controls proxy to real titlebar buttons
+  document.querySelectorAll("[data-win-proxy]").forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); $id(b.dataset.winProxy)?.click(); };
+  });
+  const accOpt = $id("bs-acc-options");
+  if (accOpt) accOpt.onclick = () => UI.showBsPage("options");
+
+  // Also refresh greeting whenever backstage opens
+  const bsEl = $id("backstage");
+  new MutationObserver(() => { if (bsEl.classList.contains("open")) updateGreeting(); })
+    .observe(bsEl, { attributes: true, attributeFilter: ["class"] });
+
+  // 关闭当前文档（含未保存确认，回到起始页）
+  const fbCloseDoc = $id("fb-close-doc");
+  if (fbCloseDoc) fbCloseDoc.onclick = async () => {
+    if (S.dirty) {
+      const choice = await openConfirmModal({
+        title: "关闭前要保存更改吗？",
+        message: "当前文档有尚未保存的更改。保存更改后再关闭，还是放弃更改？",
+        buttons: [
+          { label: "保存", value: "save", primary: true },
+          { label: "不保存", value: "discard" },
+          { label: "取消", value: "cancel" },
+        ],
+      });
+      if (choice === "save") {
+        const ok = await doSave(false);
+        if (!ok) return;
+      } else if (choice !== "discard") {
+        return;
+      }
+    }
+    try { document.querySelector('#annotbar .tool[data-tool="none"]')?.click(); } catch {}
+    S.docId = null;
+    S.pdf = null;
+    S.docInfo = null;
+    S.filePath = null;
+    S.numPages = 0;
+    S.currentPage = 1;
+    S.viewScale = 1.0;
+    S.annots = [];
+    S.undoStack = [];
+    S.redoStack = [];
+    S.searchQuery = "";
+    S.matches = [];
+    S.searchIndex = 0;
+    S.dirty = false;
+    const viewer = $id("viewer");
+    viewer.innerHTML = emptyHintHtml;
+    const eb = $id("btn-empty-open");
+    if (eb) eb.onclick = () => openFile();
+    const thumbs = $id("thumbs");
+    if (thumbs) thumbs.innerHTML = "";
+    const srch = $id("search");
+    if (srch) srch.value = "";
+    const sc = $id("search-count");
+    if (sc) sc.textContent = "";
+    $id("doc-info").textContent = "未打开文档";
+    $id("ctx-tab").style.display = "none";
+    markDirty(false);
+    updateUndoButtons();
+    updatePageLabel();
+    renderDocInfoPanel();
+    renderRecents();
+    if (UI.activateTab) UI.activateTab("home");
+    UI.closeBackstage();
+    setStatus("已关闭当前文档");
+  };
+
+  // Tab-row right actions
+  const tabComments = $id("btn-tab-comments");
+  if (tabComments) tabComments.onclick = () => {
+    const lp = $id("leftpanel");
+    if (lp.classList.contains("closed")) $id("btn-show-panel")?.click();
+    document.querySelector('.pnav[data-panel="comments"]')?.click();
+    setStatus(S.annots.length ? `批注列表：共 ${S.annots.length} 条批注` : "批注列表为空，可在「批注」选项卡添加批注");
+  };
+
+  const expBtn = $id("btn-tab-export");
+  const expMenu = $id("tab-export-menu");
+  const closeExpMenu = () => { expMenu?.classList.remove("open"); expBtn?.setAttribute("aria-expanded", "false"); };
+  if (expBtn && expMenu) {
+    expBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (expMenu.classList.contains("open")) { closeExpMenu(); return; }
+      const r = expBtn.getBoundingClientRect();
+      expMenu.classList.add("open");
+      expBtn.setAttribute("aria-expanded", "true");
+      const mw = expMenu.offsetWidth || 250;
+      expMenu.style.left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8)) + "px";
+      expMenu.style.top = (r.bottom + 4) + "px";
+    };
+    expMenu.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", (e) => { if (!expMenu.contains(e.target) && e.target !== expBtn) closeExpMenu(); });
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeExpMenu(); }, true);
+    window.addEventListener("resize", closeExpMenu);
+  }
+  const wireMenuRun = (id, fn) => { const el = $id(id); if (el) el.onclick = () => { closeExpMenu(); fn(); }; };
+  wireMenuRun("tb-exp-text", () => $id("btn-export-text")?.click());
+  wireMenuRun("tb-exp-pages", () => $id("btn-extract")?.click());
+  wireMenuRun("tb-exp-pdfa", () => $id("btn-pdfa")?.click());
+  wireMenuRun("tb-exp-more", () => UI.openBackstagePage("export"));
+
+  // Pin button in floating peek ribbon
+  const pinBtn = $id("btn-ribbon-pin");
+  if (pinBtn) pinBtn.onclick = () => { $id("ribbon-toggle")?.click(); setStatus("功能区已固定到顶部"); };
+
+  // Group dialog launchers (only on groups that open a dialog or settings)
+  const launchers = [
+    { label: "文件", tip: "另存为与保存选项", run: () => UI.openBackstagePage("saveas") },
+    { label: "缩放与导航", tip: "跳转到指定页码", run: () => $id("btn-go-page")?.click() },
+    { label: "查找", tip: "查找文档内容", run: () => { $id("search")?.focus(); } },
+    { label: "快速批注", tip: "批注颜色与格式设置", run: () => { if ($id("ctx-tab")?.style.display !== "none") UI.activateTab("annotfmt"); else UI.activateTab("comment"); } },
+    { label: "格式", tip: "批注线宽与透明度设置", run: () => $id("annot-width")?.focus() },
+    { label: "管理", tip: "批注保存方式设置", run: () => $id("save-mode")?.focus() },
+    { label: "页面装饰", tip: "添加文字水印", run: () => $id("btn-watermark")?.click() },
+    { label: "文档属性", tip: "文档元数据属性设置", run: () => $id("btn-meta")?.click() },
+    { label: "安全与脱敏", tip: "加密文档与权限设置", run: () => $id("btn-encrypt-save")?.click() },
+  ];
+  document.querySelectorAll(".rgroup").forEach((g) => {
+    const lbl = g.querySelector(".rglabel")?.textContent.trim();
+    const cfg = launchers.find((x) => x.label === lbl);
+    if (!cfg) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rg-launcher";
+    b.setAttribute("aria-label", cfg.tip);
+    b.dataset.tipTitle = cfg.tip;
+    b.dataset.tipDesc = `打开「${lbl}」组的相关设置。`;
+    b.innerHTML = '<svg class="ic"><use href="#i-dlg"/></svg>';
+    b.onclick = (e) => { e.stopPropagation(); cfg.run(); };
+    g.appendChild(b);
+  });
+
+  /* ---------------- Fluent ScreenTips (local Word tooltip style) ---------------- */
+  const TIP_DESC = {
+    "btn-save": "将更改保存到当前 PDF 文件。",
+    "btn-undo": "撤销上一步批注或编辑操作。",
+    "btn-redo": "重做已撤销的操作。",
+    "btn-qat-open": "从本机磁盘打开一份 PDF 文档。",
+    "btn-qat-print": "预览并打印当前 PDF 文档。",
+    "btn-theme": "在彩色、深灰色与黑色 Office 主题间切换。",
+    "ribbon-display-btn": "选择完整显示、仅显示选项卡或自动隐藏功能区。",
+    "btn-open": "从本机磁盘选择并打开 PDF 文件。",
+    "btn-save-as": "打开「另存为」后台页，指定文件名与保存方式。",
+    "btn-print": "打开打印后台页，可预览页面并设置份数与范围。",
+    "btn-zoom-in": "放大页面视图以便查看细节。",
+    "btn-zoom-out": "缩小页面视图以查看更多内容。",
+    "btn-fit": "按当前窗口宽度自动调整页面缩放比例。",
+    "btn-prev": "跳转到上一页文档内容。",
+    "btn-next": "跳转到下一页文档内容。",
+    "btn-go-page": "输入页码直接跳转到指定页面。",
+    "btn-view-fitpage-home": "缩放页面使其完整显示在窗口内。",
+    "btn-view-single-home": "以单页方式查看当前页面。",
+    "btn-find-prev": "跳转到上一处匹配的搜索结果。",
+    "btn-find-next": "跳转到下一处匹配的搜索结果。",
+    "btn-rot-ccw": "将当前页向左旋转 90 度。",
+    "btn-rot-cw": "将当前页向右旋转 90 度。",
+    "btn-del-page": "从文档中删除当前页。",
+    "btn-move-up": "将当前页在文档中向前移动一位。",
+    "btn-move-down": "将当前页在文档中向后移动一位。",
+    "btn-insert-blank": "在当前页之后插入一页空白页。",
+    "btn-insert": "将另一份 PDF 的页面插入到指定位置。",
+    "btn-merge": "把另一份 PDF 追加合并到当前文档末尾。",
+    "btn-extract": "按页码范围提取页面并另存为新 PDF。",
+    "btn-split": "按指定页码范围把文档拆分为多个文件。",
+    "btn-watermark": "为文档页面添加半透明文字水印。",
+    "btn-crop": "裁剪当前页面的四周边距。",
+    "btn-stamp": "将本地 PNG/JPG 图片作为印章盖到页面上。",
+    "btn-textedit": "分析并选中页面原文进行原地改写。",
+    "btn-imageedit": "识别页面图片对象并替换或移动。",
+    "btn-shapeedit": "识别线条/矩形路径并删除、改色或平移。",
+    "btn-meta": "编辑标题、作者、主题与关键词元数据。",
+    "btn-outline": "批量写入 PDF 书签大纲。",
+    "btn-headerfooter": "为文档页面添加页眉、页脚与页码。",
+    "btn-ocr": "识别当前页文字并生成不可见可搜索文字层。",
+    "btn-optimize": "重压缩内容流并清理未引用对象以减小体积。",
+    "btn-encrypt-save": "使用 AES-256 设置打开密码与权限密码。",
+    "btn-redact": "永久删除区域内的文字并叠加黑框遮盖。",
+    "btn-pdfa": "写入 PDF/A 标识与 sRGB OutputIntent 预处理。",
+    "btn-pdfa-check": "检查文档的 PDF/A 结构合规项并给出报告。",
+    "btn-export-text": "提取文档全部文本并保存为 .txt 文件。",
+    "btn-copytext": "用 PDFium 精确抽取并复制当前页文字。",
+    "btn-sign": "生成 RSA-2048/SHA-256 分离式完整性签名文件。",
+    "btn-verify": "校验文档是否被篡改并核对 .sig 签名。",
+    "btn-compare": "与另一份 PDF 逐页比对文本差异。",
+    "btn-batch": "对多份 PDF 批量执行优化、水印、旋转或加密。",
+    "btn-native": "在 PDFium 原生渲染与 pdf.js 渲染之间切换。",
+    "sb-engine": "当前渲染引擎，点击切换 PDFium / pdf.js。",
+    "zoom-dec": "缩小页面显示比例。",
+    "zoom-inc": "放大页面显示比例。",
+    "zoom-label": "点击恢复 100% 原始缩放比例。",
+    "sb-view-single": "切换到单页视图。",
+    "sb-view-cont": "切换到连续滚动视图。",
+    "sb-view-fit": "整页适屏显示当前页面。",
+    "win-min": "将窗口最小化到任务栏。",
+    "win-max": "最大化窗口或还原到原始大小。",
+    "win-close": "关闭 PDF Studio（未保存更改会先确认）。",
+    "cmd-search": "输入关键词快速搜索并执行功能命令。",
+    "page-label": "当前页码与总页数，点击可直接跳转页码。",
+    "btn-tab-comments": "在左侧导航窗格中打开批注列表。",
+    "btn-tab-export": "导出文本、提取页面或进行 PDF/A 归档。",
+    "btn-ribbon-pin": "退出浮动预览，将功能区固定显示在顶部。",
+  };
+  const TOOL_DESC = {
+    highlight: "在页面上拖动框选高亮文本区域。",
+    rect: "在页面上拖动绘制矩形批注。",
+    ink: "在页面上自由手绘书写或圈画。",
+    text: "在页面上点击位置并输入文字批注。",
+    measure: "在页面上画线测量距离（显示 pt 与 mm）。",
+    none: "返回选择光标模式，退出批注工具。",
+  };
+  const LAUNCHER_LABEL = { "btn-exit-tool": "完成当前批注操作并返回选择光标。" };
+
+  const stEl = document.createElement("div");
+  stEl.id = "office-screentip";
+  stEl.setAttribute("role", "tooltip");
+  stEl.innerHTML = '<div class="st-title"></div><div class="st-desc"></div>';
+  document.body.appendChild(stEl);
+  const stTitle = stEl.querySelector(".st-title");
+  const stDesc = stEl.querySelector(".st-desc");
+
+  let tipTimer = null;
+  let tipTarget = null;
+
+  const migrateTitle = (el) => {
+    if (!el || el.nodeType !== 1) return;
+    const t = el.getAttribute("title");
+    if (t) {
+      if (!el.dataset.tipTitle) el.dataset.tipTitle = t;
+      el.removeAttribute("title");
+      if (!el.getAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", t);
+    }
+  };
+  // Migrate existing buttons inside #app so native browser tooltip never fires
+  document.querySelectorAll("#app [title]").forEach(migrateTitle);
+
+  const parseTipTitle = (raw) => {
+    let s2 = (raw || "").trim();
+    let shortcut = "";
+    const m = s2.match(/\s*[（(]\s*((?:Ctrl|Alt|Shift|F\d+|Esc|Enter)\b[^)）]*)[)）]\s*$/i);
+    if (m) {
+      shortcut = m[1].trim();
+      s2 = s2.slice(0, m.index).trim();
+    }
+    if (!shortcut) {
+      const m2 = s2.match(/\s+(Ctrl\+[^\s]+|Alt\+[^\s]+|F\d{1,2}|Esc)$/i);
+      if (m2) { shortcut = m2[1]; s2 = s2.slice(0, m2.index).trim(); }
+    }
+    return { title: s2 || "命令", shortcut };
+  };
+
+  const hideTip = () => {
+    clearTimeout(tipTimer);
+    tipTimer = null;
+    tipTarget = null;
+    stEl.classList.remove("open");
+  };
+
+  const modalActive = () => {
+    return !$id("text-modal").classList.contains("hidden") ||
+           !$id("confirm-modal").classList.contains("hidden") ||
+           $id("backstage").classList.contains("open") ||
+           document.getElementById("keytips-root")?.children.length > 0;
+  };
+
+  const showTipFor = (el) => {
+    if (!document.body.contains(el) || modalActive()) return;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const raw = el.dataset.tipTitle || el.getAttribute("title") || el.textContent.trim().split("\n")[0];
+    const { title, shortcut } = parseTipTitle(raw);
+    stTitle.textContent = shortcut ? `${title} (${shortcut})` : title;
+    const desc = el.dataset.tipDesc || TIP_DESC[el.id] || (el.dataset.tool ? TOOL_DESC[el.dataset.tool] : "") || LAUNCHER_LABEL[el.id] || "";
+    stDesc.textContent = desc;
+    stDesc.style.display = desc ? "" : "none";
+    stEl.classList.add("open");
+    // Measure after content set
+    const w = stEl.offsetWidth;
+    const h = stEl.offsetHeight;
+    let left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+    let top = r.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+    stEl.style.left = left + "px";
+    stEl.style.top = top + "px";
+  };
+
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest && e.target.closest("button, [role='button']");
+    if (!el) { hideTip(); return; }
+    if (!el.closest("#app") || el.closest(".fluent-dropdown, .fluent-menu, #cmd-results")) { hideTip(); return; }
+    if (modalActive()) { hideTip(); return; }
+    migrateTitle(el);
+    if (tipTarget === el && stEl.classList.contains("open")) return;
+    hideTip();
+    tipTarget = el;
+    tipTimer = setTimeout(() => { tipTimer = null; showTipFor(el); }, 450);
+  }, true);
+
+  document.addEventListener("mouseout", (e) => {
+    if (!tipTarget) return;
+    if (e.relatedTarget && tipTarget.contains(e.relatedTarget)) return;
+    if (e.target === tipTarget || tipTarget.contains(e.target)) hideTip();
+  }, true);
+
+  ["mousedown", "wheel", "keydown", "resize", "blur"].forEach((evt) => {
+    window.addEventListener(evt, hideTip, true);
+  });
+  document.addEventListener("scroll", hideTip, true);
+})();
