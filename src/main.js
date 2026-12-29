@@ -4081,7 +4081,8 @@ function renderDocInfoPanel() {
   // Group dialog launchers (only on groups that open a dialog or settings)
   const launchers = [
     { label: "文件", tip: "另存为与保存选项", run: () => UI.openBackstagePage("saveas") },
-    { label: "缩放与导航", tip: "跳转到指定页码", run: () => $id("btn-go-page")?.click() },
+    { label: "导航", tip: "跳转到指定页码", run: () => $id("btn-go-page")?.click() },
+    { label: "缩放", tip: "切换到视图缩放设置", run: () => UI.activateTab("view") },
     { label: "查找", tip: "查找文档内容", run: () => { $id("search")?.focus(); } },
     { label: "快速批注", tip: "批注颜色与格式设置", run: () => { if ($id("ctx-tab")?.style.display !== "none") UI.activateTab("annotfmt"); else UI.activateTab("comment"); } },
     { label: "格式", tip: "批注线宽与透明度设置", run: () => $id("annot-width")?.focus() },
@@ -4593,6 +4594,7 @@ function pickRegion(opts = {}) {
       if (b.classList.contains("swatch") || b.classList.contains("rg-launcher")) return false;
       if (b.closest(".rb-caret")) return false;
       if (b.closest('[style*="display: none"]')) return false;
+      if (b.closest('.rgroup-collapsed')) return false;
       if (b.style.display === "none") return false;
       return true;
     });
@@ -4695,6 +4697,7 @@ function pickRegion(opts = {}) {
     document.querySelectorAll("[data-rlayout-opt]").forEach((b) => b.classList.toggle("active", b.dataset.rlayoutOpt === mode));
     if (persist) { try { localStorage.setItem("pdfstudio-ribbon-layout", mode); } catch {} }
     closeSimpMenu();
+    if (UI.fitRibbon) UI.fitRibbon();
     buildSimplifiedStrip();
     if (UI.refreshRibbonHeight) requestAnimationFrame(() => UI.refreshRibbonHeight());
     if (persist) setStatus(mode === "simplified" ? "已切换到简化功能区（单行下拉布局）" : "已切换到经典功能区");
@@ -4835,4 +4838,149 @@ function pickRegion(opts = {}) {
       if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopImmediatePropagation();
     }
   }, true);
+})();
+
+
+/* ============================================================
+   Office Adaptive Ribbon Group Folding (no horizontal ribbon scrollbar)
+   ============================================================ */
+(function officeRibbonAdaptive() {
+  const menu = document.createElement("div");
+  menu.id = "rgroup-menu";
+  document.body.appendChild(menu);
+  let menuOwner = null;
+  let rafPending = false;
+
+  const closeMenu = () => {
+    menu.classList.remove("open");
+    document.querySelectorAll(".rcollapsed-btn.open").forEach((b) => b.classList.remove("open"));
+    menuOwner = null;
+  };
+
+  const rowFor = (orig, onDone) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "menu-row";
+    const use = orig.querySelector("use");
+    const iconHref = use ? use.getAttribute("href") : "#i-ribbon";
+    const lbl = orig.querySelector("span:not(.rb-caret)")?.textContent.trim() || orig.textContent.trim();
+    b.innerHTML = `<span class="mi-ic"><svg class="ic"><use href="${iconHref}"/></svg></span><span class="mi-label"></span>`;
+    b.querySelector(".mi-label").textContent = lbl;
+    if (orig.disabled) b.disabled = true;
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      closeMenu();
+      orig.click();
+      setTimeout(onDone, 30);
+    };
+    return b;
+  };
+
+  const openGroupMenu = (btn, g, label) => {
+    menu.innerHTML = "";
+    const swatches = [...g.querySelectorAll(".swatch[data-swatch-color]")].filter((x) => x.style.display !== "none");
+    if (swatches.length) {
+      const grid = document.createElement("div");
+      grid.className = "simp-swatch-grid";
+      swatches.forEach((sw) => {
+        const sb = document.createElement("button");
+        sb.type = "button"; sb.className = "sw";
+        sb.style.background = sw.dataset.swatchColor;
+        sb.onclick = (ev) => { ev.stopPropagation(); closeMenu(); sw.click(); };
+        grid.appendChild(sb);
+      });
+      menu.appendChild(grid);
+    }
+    const btns = [...g.querySelectorAll("button.rbig, button.rsm")].filter((b) =>
+      !b.classList.contains("swatch") && !b.classList.contains("rg-launcher") && b.style.display !== "none"
+    );
+    btns.forEach((orig) => menu.appendChild(rowFor(orig, () => { if (UI.fitRibbon) UI.fitRibbon(); })));
+    menu.classList.add("open");
+    btn.classList.add("open");
+    menuOwner = btn;
+    const r = btn.getBoundingClientRect();
+    const mw = menu.offsetWidth || 240;
+    const mh = menu.offsetHeight || 220;
+    menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8)) + "px";
+    menu.style.top = (r.bottom + mh + 8 > window.innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + "px";
+  };
+
+  const makePlaceholder = (g, label) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rcollapsed-btn";
+    const use = g.querySelector(".rbig use, .rsm use")?.getAttribute("href") || "#i-palette";
+    b.innerHTML = `<svg class="ic rc-ic"><use href="${use}"/></svg><span class="rc-lbl"><span></span><svg class="ic"><use href="#i-chevron"/></svg></span>`;
+    b.querySelector(".rc-lbl span").textContent = label;
+    b.dataset.tipTitle = `${label}（功能区折叠组）`;
+    b.dataset.tipDesc = `窗口宽度较窄，「${label}」组的命令已收起到此下拉菜单。`;
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (menu.classList.contains("open") && menuOwner === b) { closeMenu(); return; }
+      closeMenu();
+      openGroupMenu(b, g, label);
+    };
+    return b;
+  };
+
+  const fitPanel = (panel) => {
+    if (!panel || !panel.classList.contains("active")) return;
+    // Reset existing adaptive folds in this panel
+    panel.querySelectorAll(":scope > .rcollapsed-btn").forEach((b) => b.remove());
+    panel.querySelectorAll(":scope > .rgroup.rgroup-collapsed").forEach((g) => g.classList.remove("rgroup-collapsed"));
+
+    if (document.body.dataset.ribbonLayout === "simplified") return;
+    const tabsBar = document.getElementById("ribbon-tabs");
+    if (tabsBar && tabsBar.classList.contains("collapsed")) return;
+
+    const avail = panel.clientWidth;
+    if (!avail) return;
+    const groups = [...panel.querySelectorAll(":scope > .rgroup")];
+    if (groups.length < 3) return;
+    // Collapse rightmost groups first, never collapsing first group or document find group
+    const candidates = groups.slice(1).filter((g) => !g.classList.contains("group-find")).reverse();
+    let idx = 0;
+    let folded = 0;
+    while (panel.scrollWidth > panel.clientWidth + 1 && idx < candidates.length) {
+      const g = candidates[idx++];
+      const label = g.querySelector(".rglabel")?.textContent.trim() || "更多";
+      g.classList.add("rgroup-collapsed");
+      const ph = makePlaceholder(g, label);
+      g.insertAdjacentElement("afterend", ph);
+      folded++;
+    }
+    const prevCount = Number(panel.dataset.adaptiveFolded || 0);
+    panel.dataset.adaptiveFolded = String(folded);
+    if (folded !== prevCount && UI.refreshRibbonHeight) UI.refreshRibbonHeight();
+  };
+
+  const fitActive = () => {
+    rafPending = false;
+    if (menu.classList.contains("open")) closeMenu();
+    const panel = document.querySelector(".rpanel.active");
+    fitPanel(panel);
+  };
+  const scheduleFit = () => {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(fitActive);
+  };
+  UI.fitRibbon = fitActive;
+
+  window.addEventListener("resize", scheduleFit);
+  document.getElementById("ribbon-tabs")?.addEventListener("transitionend", (e) => { if (e.propertyName === "max-height") scheduleFit(); });
+  const tabsBar = document.getElementById("ribbon-tabs");
+  if (tabsBar) new MutationObserver(scheduleFit).observe(tabsBar, { attributes: true, attributeFilter: ["class"] });
+  document.querySelectorAll(".rpanel").forEach((p) => {
+    new MutationObserver(scheduleFit).observe(p, { attributes: true, attributeFilter: ["class"] });
+  });
+  document.addEventListener("click", (e) => {
+    if (menu.classList.contains("open") && !menu.contains(e.target) && !(e.target.closest && e.target.closest(".rcollapsed-btn"))) closeMenu();
+  });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); }, true);
+  document.getElementById("workspace")?.addEventListener("mousedown", closeMenu);
+
+  requestAnimationFrame(fitActive);
+  setTimeout(fitActive, 180);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => scheduleFit());
 })();
