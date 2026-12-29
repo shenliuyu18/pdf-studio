@@ -18,6 +18,8 @@
 
 ### Fixed
 - 修复在 PATH 含 Git Bash `tar` 的 Windows 环境下执行 `npm run fetch:pdfium`（及 `tauri:dev` / `tauri:build`）误用 GNU tar 解析盘符路径而解压失败的问题
+- 收紧变更日志 PR 门禁：基线拉取或差异计算失败时改为失败拦截（fail-closed），并移除 `--depth=1` 浅拉取以避免丢失共同祖先导致三点 diff 误判
+- 清理 Rust 编译警告（冗余 `mut` 与引用上的无效 `.clone()`），恢复零警告构建
 - 缓存 LRU 清理边界更稳健
 
 ## [0.1.0] - 2026-12-29
