@@ -11,6 +11,11 @@ $tgz = Join-Path $env:TEMP 'pdfium-win-x64.tgz'
 Write-Host "Downloading $url"
 Invoke-WebRequest -Uri $url -OutFile $tgz -UseBasicParsing
 Write-Host "Extracting to $dir"
-tar -xzf $tgz -C $dir
+# Prefer Windows system bsdtar so Git's /usr/bin/tar (GNU tar) on PATH cannot
+# misinterpret the C:\... archive path as a remote host ("C").
+$tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
+if (-not (Test-Path $tarExe)) { $tarExe = (Get-Command tar.exe -ErrorAction Stop).Source }
+& $tarExe -xzf $tgz -C $dir
+if ($LASTEXITCODE -ne 0) { throw "tar failed to extract pdfium archive (exit $LASTEXITCODE)" }
 if (-not (Test-Path $dll)) { throw "pdfium.dll not found after extract" }
 Write-Host "OK: $dll"
