@@ -54,6 +54,7 @@ export function initProStateBridge(ctx) {
         matchCount: (S.matches || []).length,
         pdfAnnotCount: (S.pdfAnnots || []).length,
         selectedAnnotId: S._selectedAnnotId || "",
+        redactPreviewCount: (S.pdfAnnots || []).filter((a) => a.subtype === "redact").length,
       };
     },
   };

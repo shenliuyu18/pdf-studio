@@ -1,0 +1,105 @@
+/* M4 true text edit and object overlay */
+.true-edit-hit {
+  position: absolute;
+  z-index: 30;
+  border: 1px dashed #185abd;
+  background: rgba(24, 90, 189, 0.08);
+  cursor: text;
+  border-radius: 2px;
+}
+.true-edit-hit:hover {
+  background: rgba(24, 90, 189, 0.18);
+}
+.true-edit-box {
+  position: absolute;
+  z-index: 36;
+  background: #ffffff;
+  border: 1.5px solid #185abd;
+  border-radius: 5px;
+  padding: 5px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+.true-edit-ta {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #c8d2e0;
+  border-radius: 3px;
+  font-size: 14px;
+  padding: 4px 6px;
+  resize: both;
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #1f1f1f;
+}
+.te-btn-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+}
+.te-btn-row button {
+  font-size: 11px;
+  padding: 3px 10px;
+}
+
+.obj-edit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 28;
+  pointer-events: none;
+}
+.obj-edit-item {
+  position: absolute;
+  pointer-events: auto;
+  border: 1.5px solid rgba(24, 90, 189, 0.85);
+  background: rgba(24, 90, 189, 0.06);
+  cursor: move;
+  box-sizing: border-box;
+}
+.obj-edit-item.is-path {
+  border-color: rgba(0, 140, 110, 0.85);
+  background: rgba(0, 140, 110, 0.06);
+}
+.obj-edit-item.selected {
+  border-width: 2px;
+  background: rgba(24, 90, 189, 0.18);
+}
+.obj-tag {
+  position: absolute;
+  left: -1px;
+  top: -18px;
+  font-size: 10px;
+  background: #185abd;
+  color: #fff;
+  padding: 1px 4px;
+  border-radius: 2px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.obj-edit-item.is-path .obj-tag { background: #008c6e; }
+
+#object-edit-bar {
+  position: fixed;
+  z-index: 360;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 560px;
+  padding: 5px 6px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 6px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.2);
+}
+#object-edit-bar button {
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: #f7f9fc;
+  color: #1f1f1f;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#object-edit-bar button:hover { background: #e7effc; }
+#object-edit-bar input[type="color"] { width: 26px; height: 24px; padding: 1px; border: none; }
+.ob-hint { font-size: 11px; color: #555; padding: 0 4px; }
