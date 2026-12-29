@@ -1,0 +1,21 @@
+name: Feature request
+description: 提出功能建议 / Suggest a feature
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 需求背景
+      description: 想解决什么问题？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案 / 参考

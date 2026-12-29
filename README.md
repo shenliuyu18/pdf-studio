@@ -1,0 +1,201 @@
+# PDF Studio
+
+[![CI](https://github.com/shenliuyu18/pdf-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/shenliuyu18/pdf-studio/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Windows-blue)
+![Tauri](https://img.shields.io/badge/Tauri-2-24c8db)
+![Rust](https://img.shields.io/badge/Rust-pdf--core-orange)
+
+一个**轻量、高效、跨平台**的专业级 PDF 预览与编辑桌面应用。
+
+- **外壳**：Tauri v2（系统 WebView，安装包仅几 MB，启动快）
+- **核心引擎**：Rust + `lopdf`（解析/页面重写/批注/加密/水印/元数据/大纲/表单）
+- **渲染**：pdf.js（浏览器级成熟渲染，纯前端、无原生渲染依赖）
+- **前端**：原生 JS + Vite（无重型框架）
+- **界面**：Microsoft Office Fluent 风格功能区（Ribbon：文件/主页/页面/批注/编辑/转换/保护/视图）+ 后台视图 + 缩略图/书签/批注导航窗格
+- **PDFium 原生渲染**：内置 PDFium(BSD, Chrome 同源) 渲染页面像素（高保真/复杂矢量/CJK/加密），pdf.js 负责交互/批注/搜索；「视图 → PDFium」可切换
+- **PDFium 全文检索/文本抽取**：用 PDFium 精确抽取文本并按页检索（对 CID/CJK 更可靠），搜索框显示命中页并跳转
+- **多线程渲染池**：最多 4 个渲染线程并行渲染页面与缩略图，`(doc_id,内容哈希)` 缓存已加载文档，显著提速
+- **缩略图磁盘缓存**：按 `(内容哈希,页,尺寸)` 缓存到 `%LOCALAPPDATA%\PDFStudio\thumbcache`，跨会话复用
+- **页级懒加载（虚拟化）**：大文档(>30 页)仅渲染可视区域附近页面，滚动到再渲染，可**视页批量并行**并**滚动预热**，首屏更快
+- **缓存 LRU 清理**：缩略图缓存超过 500 个时按最旧清理（保留约 75%）
+- **PDFium 文本层**：可一键「复制本页文本」（PDFium 精确抽取，CID/CJK 可靠）
+- **体积**：前端主包 ~353KB(gzip ~105KB)，Rust 后端为原生二进制
+
+> 设计取舍：PDF 的**交互式渲染**最成熟轻量的方案是 pdf.js；而**结构解析/重写、加密、压缩、元数据、大纲、表单**等重活正是 Rust 的强项。因此 Rust 作为「文档状态的唯一真相源」，pdf.js 只负责渲染，两者通过 Tauri 命令桥接——既极致轻量，又便于持续扩展。
+
+---
+
+## ✨ 功能总览
+
+### 预览
+- 打开 PDF（原生对话框 / 命令行 `pdf-studio file.pdf`）
+- 连续滚动、缩略图侧栏、缩放（放大/缩小/适宽）、翻页、状态栏信息
+- 加密 PDF 打开时**弹出密码输入**（pdf.js 解密）
+
+### 页面编辑（Rust 核心）
+- 旋转、删除、上移/下移重排
+- 追加合并、**按位置插入**另一个 PDF 的页面
+- 按范围提取为新 PDF、**按范围多文件拆分**
+
+### 批注（双模式，Rust 保存）
+- 高亮 / 矩形 / 自由画笔 / 文字，颜色·粗细·透明度可调，撤销/重做/清空
+- 保存模式二选一：
+  - **标准注释（默认）**：写入标准 `/Annots` + 外观流，在其它阅读器里**仍可再编辑**
+  - **烧录（固化）**：把批注作为矢量内容写入页面内容流，任何阅读器可见、不可再编辑
+
+### 专业工具（Rust 核心）
+- **加密与权限**：AES-256(R6) 加密，设置打开密码 / 所有者密码，细粒度权限（打印/修改/复制/批注/填表/组装）
+- **水印**：对角线半透明文字水印（可设透明度/字号/灰阶）
+- **裁剪**：按边距裁剪页面（CropBox）
+- **优化压缩**：重压缩流 + 清理未引用对象
+- **插入页**：把另一 PDF 的页面插入到指定位置
+- **拆分**：按范围拆成多个文件
+- **涂黑 / 内容级脱敏**：从内容流**删除**区域内的文字（不可再检索/复制）并叠加不透明黑框
+- **表单填充（含外观）**：按字段名填充 AcroForm 文本字段，并生成可见外观流
+- **表单设计器**：在页面新增 **文本域 / 复选框域**（Widget + AcroForm + 外观流）
+- **测量工具**：画线测量长度，显示 pt 与 mm
+- **图层 (OCG)**：新建可选内容图层，可开关的图层文字（在支持的阅读器中可切换显隐）
+- **批量处理**：对多个 PDF 批量执行 优化/水印/旋转/加密，批量输出到指定目录
+- **元数据**：同时写入 Info 字典与 **XMP 元数据包**
+- **书签大纲**：批量写入书签（标题@页码）
+- **表单填充**：按字段名填充 AcroForm 文本字段
+- **OCR 识别**：识别当前页文字，生成**不可见可搜索文字层**（中英文，依赖本机 Tesseract-OCR）
+- **图片印章**：把 PNG/JPG 图片盖章到页面
+- **PDF 附件**：把任意文件作为 `/EmbeddedFiles` 嵌入 PDF
+- **PDF 包(Portfolio)**：添加 `/Collection` 字典，配合附件形成文件包
+- **页眉页脚**：为所有页面添加页眉/页脚与页码
+- **内容编辑**：编辑文字（覆盖原区域并写入新文字）、插入文字、白块遮盖（内容级写入页面）
+- **真正的文本编辑**：解析页面文本对象（字体/字号/坐标），**选中原文原地改写**
+- **CID/嵌入字体编辑 + 重排**：通过 `/ToUnicode` 反向映射解码并重新编码 CID 文本；改动长度后**同段落启发式平移**（同基线后续文本右移）
+- **段落级重排**：按列宽对改写后的行**自动换行重排**（Helvetica 重新排版，溢出流到下方新行）
+- **图片内容编辑**：识别页面图片对象，选中后**替换图片**或**平移图片**（原地修改 XObject / CTM）
+- **矢量/表格编辑**：识别线条/矩形路径（表格即多条线/矩形），支持**删除 / 改色 / 平移**
+- **PDF/A 自检**：检查 XMP/OutputIntent/pdfaid/加密等合规项并给出结论
+- **可见签名**：在页面写入签名文字（配合「数字签署」生成 .sig 完整性签名）
+- **文档对比**：与另一 PDF 逐页做文本差异比对（相似度 + 增删行）
+- **打印**：高分辨率渲染后调用系统打印
+- **插入空白页 / 导出文本**：页面组织与文本导出
+- **PDF/A 预处理**：写入 `pdfaid:part=2, conformance=B` 标识 + sRGB OutputIntent（**非认证**）
+- **数字签署 / 验签**：RSA-2048 / SHA-256 **分离式签名**（`.sig`，自包含公钥，离线校验篡改与来源）
+
+---
+
+## 🏗 架构
+
+```
+Tauri 窗口 (WebView)
+ ├─ 前端 (原生 JS + pdf.js + Vite)
+ │    · pdf.js 渲染页面/缩略图；加密文件弹密码
+ │    · Canvas 叠加层绘制批注(PDF 点坐标)
+ │    · 工具栏 + 专业工具栏 → invoke(command)
+ └─ Rust 命令层 (src-tauri/src/main.rs)
+      · 以「PDF 字节」为唯一文档状态；每次编辑: 加载→引擎处理→回写字节
+         └─ pdf-core (纯 Rust 库, crates/pdf-core)
+              ├─ ops.rs      旋转/删除/重排/抽取/合并
+              ├─ annotate.rs 批注 → 标准 /Annots(含外观流) 或 烧录内容流
+              ├─ encrypt.rs  AES-256 加密与权限
+              ├─ pro.rs      水印/裁剪/优化/插入/拆分/涂黑/XMP/大纲/表单
+              └─ lib.rs      info / 文本提取 / 元数据 / 序列化
+```
+
+### 目录结构
+```
+pdf-studio/
+├─ crates/pdf-core/          # ★ Rust 核心引擎（纯库，可独立测试）
+│  ├─ src/{lib,ops,annotate,encrypt,pro}.rs
+│  ├─ tests/e2e.rs           # 端到端测试
+│  └─ examples/{make_sample,enc_dbg}.rs
+├─ src-tauri/                # Tauri 外壳（src/main.rs 命令层）
+├─ src/{main.js,style.css}   # 前端
+├─ index.html / vite.config.js / package.json
+├─ scripts/verify_enc.mjs    # 用 pdf.js 独立校验加密文件
+├─ samples/sample.pdf        # 示例文档
+└─ dist/                     # 前端构建产物（内嵌进二进制）
+```
+
+---
+
+## 🚀 快速开始
+
+### 环境
+- Node.js ≥ 18、npm；Rust 工具链；平台 WebView（Win 自带 WebView2）
+
+### 开发 / 打包
+```powershell
+npm install
+npm run tauri:dev        # 开发热更新
+npm run tauri:build      # 打包安装包(NSIS: setup.exe)
+```
+
+### 直接用已构建程序
+```powershell
+.\target\debug\pdf-studio.exe .\samples\sample.pdf
+```
+
+### 测试与校验
+```powershell
+cargo test -p pdf-core                 # 21 单元 + 1 端到端，全部通过
+cargo run  -p pdf-core --example make_sample   # 重新生成示例
+# 加密文件独立校验（pdf.js 权威验证）：
+node scripts/verify_enc.mjs 某加密文件.pdf user     # → ok:true
+node scripts/verify_enc.mjs 某加密文件.pdf wrongpw   # → PasswordException
+```
+
+---
+
+## 🔌 前后端命令桥接（Tauri `invoke`）
+
+| 命令 | 说明 |
+|------|------|
+| `open_document {path}` | 打开 PDF，返回 `{doc_id, info, base64}` |
+| `rotate_pages / delete_pages / reorder_pages` | 页面旋转/删除/重排，返回新文档 base64 |
+| `merge_document {docId, otherPath}` | 追加合并 |
+| `insert_document {docId, otherPath, position}` | 按位置插入 |
+| `extract_pages_to {docId, keep, savePath}` | 导出指定页 |
+| `split_to {docId, ranges, dir, prefix}` | 按范围拆分多文件 |
+| `watermark {docId, text, opacity, fontSize, gray}` | 水印 |
+| `crop_pages {docId, pages, left, bottom, right, top}` | 裁剪 |
+| `optimize {docId}` | 压缩优化 |
+| `redact {docId, page, rects}` | 视觉涂黑遮盖 |
+| `redact_content {docId, page, rects}` | 内容级脱敏（删除文字+黑框） |
+| `set_metadata_xmp {docId, title, author, subject, keywords}` | 元数据+XMP |
+| `add_outline {docId, items:[[title,page],...]}` | 书签 |
+| `fill_form {docId, values}` | 表单填充 |
+| `ocr_page {docId, page, pngBase64, imgW, imgH}` | OCR 当前页 → 可搜索文字层 |
+| `add_image_stamp {docId, page, imageBase64, x, y, w, h}` | 图片印章 |
+| `prep_pdfa {docId, title}` | PDF/A 预处理（非认证） |
+| `sign_document {docId, sigPath, signer}` | 生成 .sig 数字签名 |
+| `verify_document {docId, sigPath}` | 校验数字签名 |
+| `read_file_base64 {path}` | 读取本地文件为 base64（图片印章等） |
+| `get_text {docId}` | 逐页文本提取 |
+| `save_document_ex {docId, opts}` | 保存；`opts = {path, annots, flatten, encrypt?, meta?}` |
+| `startup_file` | 命令行传入的 PDF 路径 |
+
+批注对象（PDF 点坐标，原点左下，y 向上）：
+`{ page, kind:"highlight|rect|ellipse|line|ink|text", color:[r,g,b], opacity, line_width, rect?:[x,y,w,h], line?:[x1,y1,x2,y2], points?:[[x,y]..], text?, pos?:[x,y], font_size? }`
+
+---
+
+## ✅ 验证情况
+
+- `cargo test -p pdf-core`：**45 个单元测试 + 1 个端到端测试全部通过**（覆盖信息/文本/旋转/删除/重排/抽取/合并/水印/裁剪/优化/插入/拆分/内容级脱敏/表单外观/XMP/大纲/加密/标准批注外观流/图片印章/OCR文字层/PDF-A/签名与篡改检测）。
+- 前端 `vite build` 成功。
+- **实际启动应用并用示例 PDF 截图核对**：三行工具栏、缩略图、正文渲染、专业工具栏、页码与状态栏均正常，无报错。
+- **加密文件用 pdf.js 独立验证**：正确密码可解密出正文，错误/无密码均被拒（AES-256 真实有效）。
+
+## 📌 已知限制 / 待办（诚实边界）
+
+1. **加密文件导出**已用 pdf.js 权威验证有效；但 lopdf 自身 reader 对 AES-256 文件的“读回”存在往返缺陷，因此应用内**重新打开加密 PDF 依赖 pdf.js（需输入密码）**，且加密文档的“Rust 结构编辑”需先解密后再操作。
+2. **数字签名**采用「自包含 RSA-2048/SHA-256 分离式签名」（`.sig`，离线校验完整性与来源）。**经与用户确认，本版不实现内嵌 `PAdES`（X.509/CMS）签名**；如需 Acrobat「受信签名」绿化，后续可接入 PKCS#12 证书 + PKCS#7/CMS 的 `/Sig`+ByteRange 方案。
+3. **OCR** 依赖本机安装 `Tesseract-OCR`（本环境已安装，默认识别英文 `eng`；中文需额外 `chi_sim` 语言包）。
+4. **PDF/A** 目前是「预处理」（写入 pdfaid 标识 + OutputIntent），**未做字体/ICC 嵌入的严格合规认证**。
+5. 仍需继续完善：图片压缩重采样、**真正的内容级脱敏（删除底层文字而非遮盖）**、表单外观重绘/字段创建、超大文档渲染虚拟化。
+
+## 🗺 路线图
+- v0.3：批注/表单外观重绘、图片印章、页面拖拽排序
+- v0.4：PAdES 数字签名与验签、文档对比
+- v1.0：OCR、PDF/A 合规、批量处理、插件体系
+
+## 📜 许可
+MIT

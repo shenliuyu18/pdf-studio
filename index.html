@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PDF Studio</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <!-- ============ icon sprite ============ -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+        <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3"/><path d="M8 14h8v7H8z"/></symbol>
+        <symbol id="i-saveas" viewBox="0 0 24 24"><path d="M4 3h9l3 3v6"/><path d="M4 3v18h6"/><path d="M14 14l5 5 3-3-5-5z"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 8 4 12l5 4"/><path d="M4 12h9a5 5 0 0 1 5 5"/></symbol>
+        <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 8l5 4-5 4"/><path d="M20 12h-9a5 5 0 0 0-5 5"/></symbol>
+        <symbol id="i-zoomin" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/><path d="M10.5 7.5v6M7.5 10.5h6"/></symbol>
+        <symbol id="i-zoomout" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/><path d="M7.5 10.5h6"/></symbol>
+        <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5"/></symbol>
+        <symbol id="i-fitpage" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="1"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+        <symbol id="i-prev" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+        <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+        <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 6"/><path d="M4 5v5h5"/></symbol>
+        <symbol id="i-rotate-cw" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-2 6"/><path d="M20 5v5h-5"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+        <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></symbol>
+        <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v15M6 13l6 6 6-6"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="i-merge" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><path d="M13 8h4a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2"/></symbol>
+        <symbol id="i-split" viewBox="0 0 24 24"><path d="M12 4v6M12 14v6"/><path d="M6 8l6-4 6 4M6 16l6 4 6-4"/></symbol>
+        <symbol id="i-blank" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 11v6M9 14h6"/></symbol>
+        <symbol id="i-marker" viewBox="0 0 24 24"><path d="M5 19l3-1 9-9-2-2-9 9z"/><path d="M14 6l4 4"/></symbol>
+        <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></symbol>
+        <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+        <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/></symbol>
+        <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20c3-1 4-4 7-7l6-6 3 3-6 6c-3 3-6 4-7 7z"/><path d="M14 6l4 4"/></symbol>
+        <symbol id="i-type" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M8 19h8"/></symbol>
+        <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M6 3l12 8-5 1.5L11 18z"/></symbol>
+        <symbol id="i-water" viewBox="0 0 24 24"><path d="M12 3c4 5 7 8 7 11a7 7 0 0 1-14 0c0-3 3-6 7-11z"/></symbol>
+        <symbol id="i-crop" viewBox="0 0 24 24"><path d="M7 3v14h14M3 7h14v14"/></symbol>
+        <symbol id="i-stamp" viewBox="0 0 24 24"><path d="M9 4h6l-1 6h2v4H8v-4h2z"/><path d="M5 20h14"/></symbol>
+        <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l9 9-7 7z"/><circle cx="7.5" cy="7.5" r="1.4"/></symbol>
+        <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+        <symbol id="i-form" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h5"/></symbol>
+        <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+        <symbol id="i-redact" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="8" fill="currentColor" stroke="none"/></symbol>
+        <symbol id="i-sign" viewBox="0 0 24 24"><path d="M4 18c4 0 4-9 8-9s2 6 5 6 3-3 3-3"/><path d="M4 21h16"/></symbol>
+        <symbol id="i-verify" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol>
+        <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+        <symbol id="i-single" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="1"/></symbol>
+        <symbol id="i-multi" viewBox="0 0 24 24"><rect x="4" y="4" width="9" height="7" rx="1"/><rect x="4" y="13" width="9" height="7" rx="1"/><rect x="15" y="4" width="6" height="16" rx="1"/></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+        <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+        <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8V4h10v4"/><rect x="5" y="8" width="14" height="7" rx="1"/><path d="M7 15h10v5H7z"/></symbol>
+        <symbol id="i-clip" viewBox="0 0 24 24"><path d="M9 8l6 6a3 3 0 0 1-4 4l-6-6a4 4 0 0 1 6-6l6 6"/></symbol>
+        <symbol id="i-compare" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="16" rx="1"/><rect x="13" y="4" width="7" height="16" rx="1"/></symbol>
+        <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M8 19h8"/></symbol>
+      </defs>
+    </svg>
+
+    <div id="app">
+      <!-- ================= Title bar ================= -->
+      <header id="titlebar">
+        <div class="tb-left">
+          <div class="app-badge">PDF</div>
+          <div class="tb-titles">
+            <div class="tb-app">PDF Studio</div>
+            <div id="doc-info" class="tb-doc">未打开文档</div>
+          </div>
+        </div>
+        <div class="tb-center">
+          <button id="btn-undo" class="qbtn" title="撤销"><svg class="ic"><use href="#i-undo"/></svg></button>
+          <button id="btn-redo" class="qbtn" title="重做"><svg class="ic"><use href="#i-redo"/></svg></button>
+          <button id="btn-save" class="qbtn" title="保存 (Ctrl+S)"><svg class="ic"><use href="#i-save"/></svg></button>
+          <button id="btn-theme" class="qbtn" title="深色/浅色"><svg class="ic"><use href="#i-circle"/></svg></button>
+        </div>
+        <div class="tb-right">
+          <div class="tb-search">
+            <svg class="ic smoke"><use href="#i-search"/></svg>
+            <input id="search" type="search" placeholder="在文档中搜索" />
+            <span id="search-count"></span>
+          </div>
+        </div>
+      </header>
+
+      <!-- ================= Ribbon tabs ================= -->
+      <nav id="ribbon-tabs">
+        <button class="rtab file" data-tab="file">文件</button>
+        <button class="rtab active" data-tab="home">主页</button>
+        <button class="rtab" data-tab="page">页面</button>
+        <button class="rtab" data-tab="comment">批注</button>
+        <button class="rtab" data-tab="edit">编辑</button>
+        <button class="rtab" data-tab="convert">转换</button>
+        <button class="rtab" data-tab="protect">保护</button>
+        <button class="rtab" data-tab="view">视图</button>
+        <div id="rtab-indicator"></div>
+        <div class="ribbon-spacer"></div>
+        <button id="ribbon-toggle" class="ribbon-collapse" title="折叠/展开功能区"><svg class="ic"><use href="#i-chevron"/></svg></button>
+      </nav>
+
+      <!-- ================= Ribbon body ================= -->
+      <div id="ribbon-body">
+        <!-- 主页 -->
+        <section class="rpanel active" data-panel="home">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-open" class="rbig"><svg class="ic"><use href="#i-open"/></svg><span>打开</span></button>
+              <button id="btn-save-as" class="rbig"><svg class="ic"><use href="#i-saveas"/></svg><span>另存为</span></button>
+              <button id="btn-print" class="rbig"><svg class="ic"><use href="#i-print"/></svg><span>打印</span></button>
+            </div>
+            <div class="rglabel">文件</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems col2">
+              <div class="rrow">
+                <button id="btn-zoom-in" class="rsm"><svg class="ic"><use href="#i-zoomin"/></svg>放大</button>
+                <button id="btn-zoom-out" class="rsm"><svg class="ic"><use href="#i-zoomout"/></svg>缩小</button>
+                <button id="btn-fit" class="rsm"><svg class="ic"><use href="#i-fit"/></svg>适宽</button>
+              </div>
+              <div class="rrow">
+                <button id="btn-prev" class="rsm"><svg class="ic"><use href="#i-prev"/></svg>上一页</button>
+                <button id="btn-next" class="rsm"><svg class="ic"><use href="#i-next"/></svg>下一页</button>
+              </div>
+            </div>
+            <div class="rglabel">缩放与导航</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-view-fitpage-home" class="rbig"><svg class="ic"><use href="#i-fitpage"/></svg><span>整页</span></button>
+              <button id="btn-view-single-home" class="rbig"><svg class="ic"><use href="#i-single"/></svg><span>单页</span></button>
+            </div>
+            <div class="rglabel">页面视图</div>
+          </div>
+        </section>
+
+        <!-- 页面 -->
+        <section class="rpanel" data-panel="page">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-rot-ccw" class="rbig"><svg class="ic"><use href="#i-rotate-ccw"/></svg><span>左旋 90°</span></button>
+              <button id="btn-rot-cw" class="rbig"><svg class="ic"><use href="#i-rotate-cw"/></svg><span>右旋 90°</span></button>
+            </div>
+            <div class="rglabel">旋转</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems col2">
+              <div class="rrow">
+                <button id="btn-del-page" class="rsm"><svg class="ic"><use href="#i-trash"/></svg>删除页</button>
+                <button id="btn-move-up" class="rsm"><svg class="ic"><use href="#i-up"/></svg>上移</button>
+                <button id="btn-move-down" class="rsm"><svg class="ic"><use href="#i-down"/></svg>下移</button>
+              </div>
+              <div class="rrow">
+                <button id="btn-insert-blank" class="rsm"><svg class="ic"><use href="#i-blank"/></svg>插入空白页</button>
+                <button id="btn-insert" class="rsm"><svg class="ic"><use href="#i-plus"/></svg>插入 PDF</button>
+              </div>
+            </div>
+            <div class="rglabel">页面管理</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-merge" class="rbig"><svg class="ic"><use href="#i-merge"/></svg><span>合并</span></button>
+              <button id="btn-extract" class="rbig"><svg class="ic"><use href="#i-export"/></svg><span>提取页</span></button>
+              <button id="btn-split" class="rbig"><svg class="ic"><use href="#i-split"/></svg><span>拆分</span></button>
+            </div>
+            <div class="rglabel">组织</div>
+          </div>
+        </section>
+
+        <!-- 批注 -->
+        <section class="rpanel" data-panel="comment">
+          <div class="rgroup" id="annotbar">
+            <div class="ritems">
+              <button class="tool rbig" data-tool="highlight"><svg class="ic"><use href="#i-marker"/></svg><span>高亮</span></button>
+              <button class="tool rbig" data-tool="rect"><svg class="ic"><use href="#i-rect"/></svg><span>矩形</span></button>
+              <button class="tool rbig" data-tool="ink"><svg class="ic"><use href="#i-pen"/></svg><span>画笔</span></button>
+              <button class="tool rbig" data-tool="text"><svg class="ic"><use href="#i-text"/></svg><span>文字</span></button>
+              <button class="tool rbig" data-tool="measure"><svg class="ic"><use href="#i-line"/></svg><span>测量</span></button>
+              <button class="tool rbig" data-tool="none"><svg class="ic"><use href="#i-cursor"/></svg><span>选择</span></button>
+            </div>
+            <div class="rglabel">批注工具</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems col2">
+              <div class="rrow">
+                <label class="rfield">颜色<input id="annot-color" type="color" value="#ffe066" /></label>
+                <label class="rfield">粗细<input id="annot-width" type="range" min="1" max="12" value="2" /></label>
+              </div>
+              <div class="rrow">
+                <label class="rfield">透明度<input id="annot-opacity" type="range" min="10" max="100" value="35" /></label>
+              </div>
+            </div>
+            <div class="rglabel">格式</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems col2">
+              <div class="rrow">
+                <button id="btn-clear-annots" class="rsm"><svg class="ic"><use href="#i-trash"/></svg>清空批注</button>
+              </div>
+              <div class="rrow">
+                <label class="rfield">保存方式
+                  <select id="save-mode">
+                    <option value="standard">标准注释(可再编辑)</option>
+                    <option value="flatten">烧录(固化)</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div class="rglabel">管理</div>
+          </div>
+        </section>
+
+        <!-- 编辑 -->
+        <section class="rpanel" data-panel="edit">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-watermark" class="rbig"><svg class="ic"><use href="#i-water"/></svg><span>水印</span></button>
+              <button id="btn-crop" class="rbig"><svg class="ic"><use href="#i-crop"/></svg><span>裁剪</span></button>
+              <button id="btn-stamp" class="rbig"><svg class="ic"><use href="#i-stamp"/></svg><span>图片印章</span></button>
+            </div>
+            <div class="rglabel">页面内容</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-meta" class="rbig"><svg class="ic"><use href="#i-tag"/></svg><span>元数据</span></button>
+              <button id="btn-outline" class="rbig"><svg class="ic"><use href="#i-list"/></svg><span>书签</span></button>
+              <button id="btn-form" class="rbig"><svg class="ic"><use href="#i-form"/></svg><span>表单填充</span></button>
+              <button id="btn-field-text" class="rbig"><svg class="ic"><use href="#i-form"/></svg><span>文本域</span></button>
+              <button id="btn-field-check" class="rbig"><svg class="ic"><use href="#i-rect"/></svg><span>复选框</span></button>
+              <button id="btn-attachment" class="rbig"><svg class="ic"><use href="#i-clip"/></svg><span>附件</span></button>
+              <button id="btn-portfolio" class="rbig"><svg class="ic"><use href="#i-multi"/></svg><span>PDF 包</span></button>
+              <button id="btn-headerfooter" class="rbig"><svg class="ic"><use href="#i-list"/></svg><span>页眉页脚</span></button>
+            </div>
+            <div class="rglabel">文档属性</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-textedit" class="rbig"><svg class="ic"><use href="#i-type"/></svg><span>文本编辑</span></button>
+              <button id="btn-edit-text" class="rbig"><svg class="ic"><use href="#i-type"/></svg><span>编辑文字</span></button>
+              <button id="btn-add-text" class="rbig"><svg class="ic"><use href="#i-text"/></svg><span>插入文字</span></button>
+              <button id="btn-whiteout" class="rbig"><svg class="ic"><use href="#i-rect"/></svg><span>白块</span></button>
+              <button id="btn-imageedit" class="rbig"><svg class="ic"><use href="#i-image"/></svg><span>图片编辑</span></button>
+              <button id="btn-shapeedit" class="rbig"><svg class="ic"><use href="#i-rect"/></svg><span>形状编辑</span></button>
+              <button id="btn-reflow" class="rbig"><svg class="ic"><use href="#i-text"/></svg><span>段落重排</span></button>
+            </div>
+            <div class="rglabel">内容编辑</div>
+          </div>
+        </section>
+
+        <!-- 转换 -->
+        <section class="rpanel" data-panel="convert">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-ocr" class="rbig"><svg class="ic"><use href="#i-scan"/></svg><span>OCR 识别</span></button>
+              <button id="btn-export-text" class="rbig"><svg class="ic"><use href="#i-export"/></svg><span>导出文本</span></button>
+              <button id="btn-copytext" class="rbig"><svg class="ic"><use href="#i-text"/></svg><span>复制本页文本</span></button>
+              <button id="btn-pdfa" class="rbig"><svg class="ic"><use href="#i-shield"/></svg><span>PDF/A</span></button>
+              <button id="btn-pdfa-check" class="rbig"><svg class="ic"><use href="#i-verify"/></svg><span>PDF/A 自检</span></button>
+              <button id="btn-optimize" class="rbig"><svg class="ic"><use href="#i-shield"/></svg><span>优化压缩</span></button>
+              <button id="btn-compare" class="rbig"><svg class="ic"><use href="#i-compare"/></svg><span>文档对比</span></button>
+              <button id="btn-batch" class="rbig"><svg class="ic"><use href="#i-multi"/></svg><span>批量处理</span></button>
+            </div>
+            <div class="rglabel">识别与转换</div>
+          </div>
+        </section>
+
+        <!-- 保护 -->
+        <section class="rpanel" data-panel="protect">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-encrypt-save" class="rbig"><svg class="ic"><use href="#i-lock"/></svg><span>加密保存</span></button>
+              <button id="btn-sign" class="rbig"><svg class="ic"><use href="#i-sign"/></svg><span>数字签署</span></button>
+              <button id="btn-verify" class="rbig"><svg class="ic"><use href="#i-verify"/></svg><span>验签</span></button>
+              <button id="btn-visiblesign" class="rbig"><svg class="ic"><use href="#i-sign"/></svg><span>可见签名</span></button>
+              <button id="btn-redact" class="rbig"><svg class="ic"><use href="#i-redact"/></svg><span>内容脱敏</span></button>
+            </div>
+            <div class="rglabel">安全与脱敏</div>
+          </div>
+        </section>
+
+        <!-- 视图 -->
+        <section class="rpanel" data-panel="view">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-view-single" class="rbig"><svg class="ic"><use href="#i-single"/></svg><span>单页</span></button>
+              <button id="btn-view-continuous" class="rbig"><svg class="ic"><use href="#i-multi"/></svg><span>连续</span></button>
+              <button id="btn-view-fitpage" class="rbig"><svg class="ic"><use href="#i-fitpage"/></svg><span>整页</span></button>
+              <button id="btn-native" class="rbig" title="使用 PDFium 原生渲染"><svg class="ic"><use href="#i-shield"/></svg><span>PDFium</span></button>
+            </div>
+            <div class="rglabel">页面视图</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems col2">
+              <div class="rrow">
+                <button id="btn-panel-thumbs" class="rsm">缩略图面板</button>
+                <button id="btn-panel-bookmarks" class="rsm">书签面板</button>
+                <button id="btn-panel-comments" class="rsm">批注面板</button>
+              </div>
+              <div class="rrow">
+                <button id="btn-add-layer" class="rsm"><svg class="ic"><use href="#i-multi"/></svg>新建图层</button>
+              </div>
+            </div>
+            <div class="rglabel">导航与图层</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================= Workspace ================= -->
+      <div id="workspace">
+        <aside id="leftpanel">
+          <div class="pnavs">
+            <button class="pnav active" data-panel="thumbs">缩略图</button>
+            <button class="pnav" data-panel="bookmarks">书签</button>
+            <button class="pnav" data-panel="comments">批注</button>
+          </div>
+          <div class="pbody">
+            <div id="thumbs"></div>
+            <div id="bookmarks-list" class="plist" style="display:none"></div>
+            <div id="comments-list" class="plist" style="display:none"></div>
+          </div>
+        </aside>
+        <section id="viewer-wrap">
+          <div id="viewer">
+            <div id="empty-hint">
+              <div class="big">PDF Studio</div>
+              <p>点击「文件 → 打开」或左上角「打开」选择 PDF</p>
+              <p class="muted">Rust 核心 · pdf.js 渲染 · 轻量高效</p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================= Status bar ================= -->
+      <footer id="statusbar">
+        <span id="status-text">就绪</span>
+        <div class="sb-right">
+          <span id="page-label">-</span>
+          <div class="zoomctl">
+            <button id="zoom-dec" class="zsbtn" title="缩小">−</button>
+            <input id="zoom-slider" type="range" min="25" max="400" value="100" title="缩放" />
+            <button id="zoom-inc" class="zsbtn" title="放大">＋</button>
+            <span id="zoom-label">100%</span>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ================= Backstage (文件) ================= -->
+    <div id="backstage">
+      <div class="bs-inner">
+        <aside class="bs-menu">
+          <div class="bs-brand"><span class="app-badge">PDF</span> PDF Studio</div>
+          <button id="fb-open"><svg class="ic"><use href="#i-open"/></svg>打开</button>
+          <button id="fb-save"><svg class="ic"><use href="#i-save"/></svg>保存</button>
+          <button id="fb-saveas"><svg class="ic"><use href="#i-saveas"/></svg>另存为</button>
+          <button id="fb-print"><svg class="ic"><use href="#i-print"/></svg>打印</button>
+          <button id="fb-export-text"><svg class="ic"><use href="#i-export"/></svg>导出文本</button>
+          <button id="fb-encrypt"><svg class="ic"><use href="#i-lock"/></svg>加密保存</button>
+          <div class="bs-sep"></div>
+          <button id="fb-close"><svg class="ic"><use href="#i-chevron"/></svg>返回</button>
+        </aside>
+        <div class="bs-content">
+          <h1>PDF Studio</h1>
+          <p class="bs-sub">轻量 · 高效 · 专业的 PDF 预览与编辑</p>
+          <div class="bs-grid">
+            <div><div class="bs-k">文档信息</div><div id="bs-info">未打开文档</div></div>
+            <div><div class="bs-k">版本</div><div>0.1.0 · Rust + Tauri</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= Text modal ================= -->
+    <div id="text-modal" class="hidden">
+      <div class="modal-card">
+        <div class="modal-title">输入</div>
+        <textarea id="text-input" rows="3" placeholder="在此输入…"></textarea>
+        <div class="modal-actions">
+          <button id="text-cancel">取消</button>
+          <button id="text-ok" class="primary">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="ctxmenu"></div>
+    <div id="fx-tip"></div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,907 @@
+// PDF Studio — Tauri backend.
+//
+// The document state is stored as raw PDF bytes per open document. Every
+// editing command (re)loads those bytes through the Rust `pdf-core` engine,
+// applies the structural change, and returns the re-serialized document
+// (base64) so the webview can re-render it with pdf.js. This keeps the Rust
+// core as the single source of truth while avoiding holding non-Send objects
+// across threads.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use pdf_core::annotate::Annotation;
+use pdf_core::{EncryptOptions, PdfInfo};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use pdfium_render::prelude::*;
+use tauri::State;
+
+struct AppState {
+    docs: Mutex<HashMap<u64, Vec<u8>>>,
+    counter: AtomicU64,
+}
+
+fn estr<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+#[derive(Serialize)]
+struct OpenResult {
+    doc_id: u64,
+    info: PdfInfo,
+    base64: String,
+}
+
+fn encode(bytes: &[u8]) -> String {
+    B64.encode(bytes)
+}
+
+#[tauri::command]
+fn open_document(state: State<AppState>, path: String) -> Result<OpenResult, String> {
+    let bytes = std::fs::read(&path).map_err(estr)?;
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    let info = pdf_core::info(&doc);
+    let id = state.counter.fetch_add(1, Ordering::SeqCst) + 1;
+    state.docs.lock().unwrap().insert(id, bytes.clone());
+    Ok(OpenResult {
+        doc_id: id,
+        info,
+        base64: encode(&bytes),
+    })
+}
+
+/// Load -> apply -> re-serialize -> store -> return base64.
+fn mutate<F>(state: &State<AppState>, doc_id: u64, f: F) -> Result<String, String>
+where
+    F: FnOnce(&mut pdf_core::Document) -> pdf_core::Result<()>,
+{
+    let mut docs = state.docs.lock().unwrap();
+    let bytes = docs
+        .get(&doc_id)
+        .ok_or_else(|| "document not found".to_string())?
+        .clone();
+    let mut doc = pdf_core::load(&bytes).map_err(estr)?;
+    f(&mut doc).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    docs.insert(doc_id, out.clone());
+    Ok(encode(&out))
+}
+
+#[tauri::command]
+fn rotate_pages(
+    state: State<AppState>,
+    doc_id: u64,
+    pages: Vec<u32>,
+    delta: i64,
+) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::rotate_pages(d, &pages, delta))
+}
+
+#[tauri::command]
+fn delete_pages(state: State<AppState>, doc_id: u64, pages: Vec<u32>) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::delete_pages(d, &pages))
+}
+
+#[tauri::command]
+fn reorder_pages(state: State<AppState>, doc_id: u64, order: Vec<u32>) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::reorder_pages(d, &order))
+}
+
+#[tauri::command]
+fn merge_document(
+    state: State<AppState>,
+    doc_id: u64,
+    other_path: String,
+) -> Result<String, String> {
+    let other_bytes = std::fs::read(&other_path).map_err(estr)?;
+    let other = pdf_core::load(&other_bytes).map_err(estr)?;
+    let mut docs = state.docs.lock().unwrap();
+    let bytes = docs
+        .get(&doc_id)
+        .ok_or_else(|| "document not found".to_string())?
+        .clone();
+    let base = pdf_core::load(&bytes).map_err(estr)?;
+    let merged = pdf_core::merge(vec![base, other]).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&merged).map_err(estr)?;
+    docs.insert(doc_id, out.clone());
+    Ok(encode(&out))
+}
+
+#[tauri::command]
+fn extract_pages_to(
+    state: State<AppState>,
+    doc_id: u64,
+    keep: Vec<u32>,
+    save_path: String,
+) -> Result<(), String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs
+        .get(&doc_id)
+        .ok_or_else(|| "document not found".to_string())?
+        .clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    let out_doc = pdf_core::extract_pages(&doc, &keep).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&out_doc).map_err(estr)?;
+    std::fs::write(&save_path, out).map_err(estr)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn save_document(
+    state: State<AppState>,
+    doc_id: u64,
+    path: String,
+    annots: Vec<Annotation>,
+) -> Result<(), String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs
+        .get(&doc_id)
+        .ok_or_else(|| "document not found".to_string())?
+        .clone();
+    let mut doc = pdf_core::load(&bytes).map_err(estr)?;
+    if !annots.is_empty() {
+        pdf_core::annotate::apply_annotations(&mut doc, &annots).map_err(estr)?;
+    }
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    std::fs::write(&path, out).map_err(estr)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_text(state: State<AppState>, doc_id: u64) -> Result<Vec<String>, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs
+        .get(&doc_id)
+        .ok_or_else(|| "document not found".to_string())?
+        .clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    Ok(pdf_core::extract_text(&doc))
+}
+
+#[tauri::command]
+fn set_metadata(
+    state: State<AppState>,
+    doc_id: u64,
+    title: String,
+    author: String,
+    subject: String,
+    keywords: String,
+) -> Result<String, String> {
+    mutate(&state, doc_id, |d| {
+        pdf_core::set_metadata(d, &title, &author, &subject, &keywords)
+    })
+}
+
+#[tauri::command]
+fn watermark(state: State<AppState>, doc_id: u64, text: String, opacity: f32, font_size: f32, gray: f32) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::watermark(d, &text, opacity, font_size, gray))
+}
+
+#[tauri::command]
+fn crop_pages(state: State<AppState>, doc_id: u64, pages: Vec<u32>, left: f32, bottom: f32, right: f32, top: f32) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::crop_pages(d, &pages, left, bottom, right, top))
+}
+
+#[tauri::command]
+fn optimize(state: State<AppState>, doc_id: u64) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::optimize(d))
+}
+
+#[tauri::command]
+fn redact(state: State<AppState>, doc_id: u64, page: u32, rects: Vec<[f32; 4]>) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::redact(d, page, &rects))
+}
+
+#[tauri::command]
+fn redact_content(state: State<AppState>, doc_id: u64, page: u32, rects: Vec<[f32; 4]>) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::redact_content(d, page, &rects).map(|_| ()))
+}
+
+#[tauri::command]
+fn set_metadata_xmp(state: State<AppState>, doc_id: u64, title: String, author: String, subject: String, keywords: String) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::set_xmp(d, &title, &author, &subject, &keywords))
+}
+
+#[tauri::command]
+fn add_outline(state: State<AppState>, doc_id: u64, items: Vec<(String, u32)>) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::add_outline(d, &items))
+}
+
+#[tauri::command]
+fn fill_form(state: State<AppState>, doc_id: u64, values: HashMap<String, String>) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::fill_form(d, &values).map(|_| ()))
+}
+
+#[tauri::command]
+fn insert_document(state: State<AppState>, doc_id: u64, other_path: String, position: usize) -> Result<String, String> {
+    let ob = std::fs::read(&other_path).map_err(estr)?;
+    let other = pdf_core::load(&ob).map_err(estr)?;
+    let mut docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let base = pdf_core::load(&bytes).map_err(estr)?;
+    let merged = pdf_core::pro::insert_pages(base, other, position).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&merged).map_err(estr)?;
+    docs.insert(doc_id, out.clone());
+    Ok(encode(&out))
+}
+
+#[tauri::command]
+fn split_to(state: State<AppState>, doc_id: u64, ranges: Vec<(u32, u32)>, dir: String, prefix: String) -> Result<Vec<String>, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    let parts = pdf_core::pro::split(&doc, &ranges).map_err(estr)?;
+    let base = if prefix.is_empty() { "split".to_string() } else { prefix };
+    let mut paths = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let p = std::path::Path::new(&dir).join(format!("{base}-{}.pdf", i + 1));
+        std::fs::write(&p, part).map_err(estr)?;
+        paths.push(p.to_string_lossy().to_string());
+    }
+    Ok(paths)
+}
+
+#[derive(Deserialize)]
+struct MetaIn {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    keywords: String,
+}
+
+#[derive(Deserialize)]
+struct SaveOpts {
+    path: String,
+    #[serde(default)]
+    annots: Vec<Annotation>,
+    #[serde(default)]
+    flatten: bool,
+    #[serde(default)]
+    encrypt: Option<EncryptOptions>,
+    #[serde(default)]
+    meta: Option<MetaIn>,
+}
+
+#[tauri::command]
+fn save_document_ex(state: State<AppState>, doc_id: u64, opts: SaveOpts) -> Result<(), String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let mut doc = pdf_core::load(&bytes).map_err(estr)?;
+    if !opts.annots.is_empty() {
+        if opts.flatten {
+            pdf_core::annotate::apply_annotations(&mut doc, &opts.annots).map_err(estr)?;
+        } else {
+            pdf_core::annotate::apply_as_annots(&mut doc, &opts.annots).map_err(estr)?;
+        }
+    }
+    if let Some(m) = &opts.meta {
+        pdf_core::pro::set_xmp(&mut doc, &m.title, &m.author, &m.subject, &m.keywords).map_err(estr)?;
+    }
+    if let Some(enc) = &opts.encrypt {
+        pdf_core::encrypt(&mut doc, enc).map_err(estr)?;
+    }
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    std::fs::write(&opts.path, out).map_err(estr)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn read_file_base64(path: String) -> Result<String, String> {
+    let b = std::fs::read(&path).map_err(estr)?;
+    Ok(encode(&b))
+}
+
+#[tauri::command]
+fn prep_pdfa(state: State<AppState>, doc_id: u64, title: String) -> Result<String, String> {
+    mutate(&state, doc_id, |d| pdf_core::pro::prep_pdfa(d, &title))
+}
+
+#[tauri::command]
+fn add_image_stamp(state: State<AppState>, doc_id: u64, page: u32, image_base64: String, x: f32, y: f32, w: f32, h: f32) -> Result<String, String> {
+    let bytes = B64.decode(image_base64.as_bytes()).map_err(estr)?;
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_image_stamp(d, page, bytes, [x, y, w, h]))
+}
+
+#[tauri::command]
+fn sign_document(state: State<AppState>, doc_id: u64, sig_path: String, signer: String) -> Result<pdf_core::sign::SignatureInfo, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let (blob, info) = pdf_core::sign_bytes(&bytes, &signer).map_err(estr)?;
+    std::fs::write(&sig_path, blob).map_err(estr)?;
+    Ok(info)
+}
+
+#[tauri::command]
+fn verify_document(state: State<AppState>, doc_id: u64, sig_path: String) -> Result<pdf_core::sign::SignatureInfo, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let blob = std::fs::read(&sig_path).map_err(estr)?;
+    pdf_core::verify_bytes(&bytes, &blob).map_err(estr)
+}
+
+#[tauri::command]
+fn ocr_page(state: State<AppState>, doc_id: u64, page: u32, png_base64: String, img_w: u32, img_h: u32) -> Result<String, String> {
+    use std::process::Command;
+    let png = B64.decode(png_base64.as_bytes()).map_err(estr)?;
+    let stem = format!("pdfstudio_ocr_{}", std::process::id());
+    let img_path = std::env::temp_dir().join(format!("{stem}.png"));
+    let cfg_path = std::env::temp_dir().join(format!("{stem}.cfg"));
+    std::fs::write(&img_path, &png).map_err(estr)?;
+    // Self-contained TSV output config (portable tesseract may lack tessdata/configs on PATH).
+    std::fs::write(&cfg_path, "tessedit_create_tsv 1").map_err(estr)?;
+    let local_td = std::env::var("LOCALAPPDATA").ok().map(|d| std::path::PathBuf::from(d).join("PDFStudio").join("tessdata"));
+    let has_chi = local_td.as_ref().map(|d| d.join("chi_sim.traineddata").exists()).unwrap_or(false);
+    let mk = |lang: &str, td: Option<&std::path::PathBuf>| {
+        let mut c = Command::new("tesseract");
+        c.arg(&img_path).arg("stdout").arg("-l").arg(lang).arg(&cfg_path);
+        if let Some(d) = td { c.env("TESSDATA_PREFIX", d); }
+        c
+    };
+    let mut output = if has_chi {
+        mk("eng+chi_sim", local_td.as_ref()).output()
+    } else {
+        mk("eng", None).output()
+    }
+    .map_err(|e| format!("未找到 tesseract（请安装 Tesseract-OCR 并加入 PATH）: {e}"))?;
+    if !output.status.success() && has_chi {
+        output = mk("eng", None).output().map_err(|e| format!("tesseract 运行失败: {e}"))?;
+    }
+    let _ = std::fs::remove_file(&img_path);
+    let _ = std::fs::remove_file(&cfg_path);
+    if !output.status.success() {
+        return Err(format!("tesseract 执行失败: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let tsv = String::from_utf8_lossy(&output.stdout);
+    let (pt_w, pt_h) = {
+        let docs = state.docs.lock().unwrap();
+        let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+        let doc = pdf_core::load(&bytes).map_err(estr)?;
+        let info = pdf_core::info(&doc);
+        info.page_sizes.get((page - 1) as usize).copied().unwrap_or((612.0, 792.0))
+    };
+    let sx = pt_w / img_w as f32;
+    let sy = pt_h / img_h as f32;
+    let mut words: Vec<(String, f32, f32, f32, f32)> = Vec::new();
+    for line in tsv.lines() {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 12 || cols[0] != "5" {
+            continue;
+        }
+        let text = cols[11].trim();
+        if text.is_empty() {
+            continue;
+        }
+        let left: f32 = cols[6].parse().unwrap_or(0.0);
+        let top: f32 = cols[7].parse().unwrap_or(0.0);
+        let w: f32 = cols[8].parse().unwrap_or(0.0);
+        let h: f32 = cols[9].parse().unwrap_or(0.0);
+        let x = left * sx;
+        let y = pt_h - (top + h) * sy;
+        words.push((text.to_string(), x, y, w * sx, h * sy));
+    }
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_ocr_text_layer(d, page, &words).map(|_| ()))
+}
+
+#[tauri::command]
+fn insert_blank_page(state: State<AppState>, doc_id: u64, position: u32, width: f32, height: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_blank_page(d, position, width, height))
+}
+
+#[tauri::command]
+fn export_text(state: State<AppState>, doc_id: u64, path: String) -> Result<(), String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    let texts = pdf_core::extract_text(&doc);
+    let joined = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("===== 第 {} 页 =====\n{}", i + 1, t))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    std::fs::write(&path, joined).map_err(estr)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn add_attachment(state: State<AppState>, doc_id: u64, name: String, data_base64: String) -> Result<String, String> {
+    let bytes = B64.decode(data_base64.as_bytes()).map_err(estr)?;
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_attachment(d, &name, bytes))
+}
+
+#[tauri::command]
+fn add_form_field(state: State<AppState>, doc_id: u64, page: u32, name: String, kind: String, x: f32, y: f32, w: f32, h: f32, value: String) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_form_field(d, page, &name, &kind, [x, y, w, h], &value))
+}
+
+#[tauri::command]
+fn add_layer(state: State<AppState>, doc_id: u64, name: String, visible: bool) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_layer(d, &name, visible))
+}
+
+#[tauri::command]
+fn add_layer_text(state: State<AppState>, doc_id: u64, page: u32, text: String, name: String, font_size: f32, gray: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_layer_text(d, page, &text, &name, font_size, gray))
+}
+
+#[tauri::command]
+fn batch_process(files: Vec<String>, op: String, out_dir: String, text: String, delta: i64) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for f in files {
+        let bytes = std::fs::read(&f).map_err(estr)?;
+        let mut doc = pdf_core::load(&bytes).map_err(estr)?;
+        match op.as_str() {
+            "optimize" => pdf_core::pro::optimize(&mut doc).map_err(estr)?,
+            "watermark" => pdf_core::pro::watermark(&mut doc, &text, 0.15, 48.0, 0.5).map_err(estr)?,
+            "encrypt" => {
+                let opts = pdf_core::EncryptOptions { owner_password: text.clone(), user_password: text.clone(), ..Default::default() };
+                pdf_core::encrypt(&mut doc, &opts).map_err(estr)?;
+            }
+            "rotate90" | "rotate180" => {
+                let pages: Vec<u32> = doc.get_pages().keys().cloned().collect();
+                let d2 = if op == "rotate180" { 180 } else { delta.max(90) };
+                pdf_core::rotate_pages(&mut doc, &pages, d2).map_err(estr)?;
+            }
+            other => return Err(format!("未知操作: {other}")),
+        }
+        let out_bytes = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+        let name = std::path::Path::new(&f).file_stem().and_then(|s| s.to_str()).unwrap_or("out").to_string();
+        let outp = std::path::Path::new(&out_dir).join(format!("{name}-{op}.pdf"));
+        std::fs::write(&outp, &out_bytes).map_err(estr)?;
+        out.push(outp.to_string_lossy().to_string());
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn enable_portfolio(state: State<AppState>, doc_id: u64, title: String) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::enable_portfolio(d, &title))
+}
+
+#[tauri::command]
+fn add_header_footer(state: State<AppState>, doc_id: u64, header: String, footer: String, page_numbers: bool) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_header_footer(d, &header, &footer, page_numbers))
+}
+
+#[tauri::command]
+fn edit_text(state: State<AppState>, doc_id: u64, page: u32, x: f32, y: f32, w: f32, h: f32, text: String, font_size: f32, gray: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::edit_text(d, page, [x, y, w, h], &text, font_size, gray))
+}
+
+#[tauri::command]
+fn add_text_content(state: State<AppState>, doc_id: u64, page: u32, x: f32, y: f32, text: String, font_size: f32, gray: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::add_text_content(d, page, x, y, &text, font_size, gray))
+}
+
+#[tauri::command]
+fn whiteout(state: State<AppState>, doc_id: u64, page: u32, x: f32, y: f32, w: f32, h: f32, gray: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro::whiteout(d, page, [x, y, w, h], gray))
+}
+
+#[tauri::command]
+fn pdfa_check(state: State<AppState>, doc_id: u64) -> Result<pdf_core::pro::PdfaReport, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    Ok(pdf_core::pro::pdfa_check(&doc))
+}
+
+#[tauri::command]
+fn analyze_text_runs(state: State<AppState>, doc_id: u64, page: u32) -> Result<Vec<pdf_core::TextRun>, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    pdf_core::analyze_text_runs(&doc, page).map_err(estr)
+}
+
+#[tauri::command]
+fn edit_text_run(state: State<AppState>, doc_id: u64, page: u32, run_index: usize, new_text: String) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::textedit::edit_text_run(d, page, run_index, &new_text))
+}
+
+#[tauri::command]
+fn analyze_images(state: State<AppState>, doc_id: u64, page: u32) -> Result<Vec<pdf_core::ImagePlacement>, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    pdf_core::analyze_images(&doc, page).map_err(estr)
+}
+
+#[tauri::command]
+fn replace_image(state: State<AppState>, doc_id: u64, page: u32, index: usize, image_base64: String) -> Result<String, String> {
+    let bytes = B64.decode(image_base64.as_bytes()).map_err(estr)?;
+    mutate(&state, doc_id, move |d| pdf_core::imgedit::replace_image(d, page, index, bytes))
+}
+
+#[tauri::command]
+fn move_image(state: State<AppState>, doc_id: u64, page: u32, index: usize, dx: f32, dy: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::imgedit::move_image(d, page, index, dx, dy))
+}
+
+#[tauri::command]
+fn edit_text_run_reflow(state: State<AppState>, doc_id: u64, page: u32, run_index: usize, new_text: String, reflow: bool) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::textedit::edit_text_run_reflow(d, page, run_index, &new_text, reflow))
+}
+
+#[tauri::command]
+fn reflow_edit_run(state: State<AppState>, doc_id: u64, page: u32, run_index: usize, new_text: String, column_width: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::textedit::reflow_edit_run(d, page, run_index, &new_text, column_width))
+}
+
+#[tauri::command]
+fn analyze_shapes(state: State<AppState>, doc_id: u64, page: u32) -> Result<Vec<pdf_core::Shape>, String> {
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let doc = pdf_core::load(&bytes).map_err(estr)?;
+    pdf_core::analyze_shapes(&doc, page).map_err(estr)
+}
+
+#[tauri::command]
+fn delete_shape(state: State<AppState>, doc_id: u64, page: u32, index: usize) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::shapedit::delete_shape(d, page, index))
+}
+
+#[tauri::command]
+fn recolor_shape(state: State<AppState>, doc_id: u64, page: u32, index: usize, r: f32, g: f32, b: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::shapedit::recolor_shape(d, page, index, r, g, b))
+}
+
+#[tauri::command]
+fn move_shape(state: State<AppState>, doc_id: u64, page: u32, index: usize, dx: f32, dy: f32) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::shapedit::move_shape(d, page, index, dx, dy))
+}
+
+#[tauri::command]
+fn compare_documents(state: State<AppState>, doc_id: u64, other_path: String) -> Result<pdf_core::pro::CompareReport, String> {
+    let ob = std::fs::read(&other_path).map_err(estr)?;
+    let other = pdf_core::load(&ob).map_err(estr)?;
+    let docs = state.docs.lock().unwrap();
+    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let cur = pdf_core::load(&bytes).map_err(estr)?;
+    Ok(pdf_core::pro::compare_docs(&cur, &other))
+}
+
+fn pdfium_dll_path() -> Option<PathBuf> {
+    let mut cands: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            cands.push(dir.join("pdfium.dll"));
+        }
+    }
+    cands.push(PathBuf::from("pdfium.dll"));
+    cands.push(PathBuf::from("src-tauri/pdfium/bin/pdfium.dll"));
+    cands.into_iter().find(|p| p.exists())
+}
+
+fn new_pdfium() -> Result<Pdfium, String> {
+    let path = pdfium_dll_path().ok_or_else(|| "缺少 pdfium.dll（请与程序放在同一目录）".to_string())?;
+    let b = Pdfium::bind_to_library(&path).map_err(|e| e.to_string())?;
+    Ok(Pdfium::new(b))
+}
+
+#[tauri::command]
+fn pdfium_ready() -> bool {
+    new_pdfium().is_ok()
+}
+
+enum RenderJob {
+    Render {
+        doc_id: u64,
+        bytes: Vec<u8>,
+        page: u16,
+        w: i32,
+        h: i32,
+        reply: std::sync::mpsc::Sender<Result<String, String>>,
+    },
+    Text {
+        doc_id: u64,
+        bytes: Vec<u8>,
+        page: u16,
+        reply: std::sync::mpsc::Sender<Result<String, String>>,
+    },
+    Find {
+        doc_id: u64,
+        bytes: Vec<u8>,
+        query: String,
+        reply: std::sync::mpsc::Sender<Result<Vec<u32>, String>>,
+    },
+}
+
+static RENDER_TX: OnceLock<crossbeam_channel::Sender<RenderJob>> = OnceLock::new();
+
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn ensure_doc(
+    pdf: Option<&'static Pdfium>,
+    cache: &mut Option<(u64, u64, PdfDocument<'static>)>,
+    doc_id: u64,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let pdf = pdf.ok_or("PDFium 未加载（缺少 pdfium.dll）")?;
+    let hash = fnv(bytes);
+    let need = match cache.as_ref() {
+        Some((id, h2, _)) => !(*id == doc_id && *h2 == hash),
+        None => true,
+    };
+    if need {
+        let doc = pdf.load_pdf_from_byte_vec(bytes.to_vec(), None).map_err(|e| e.to_string())?;
+        *cache = Some((doc_id, hash, doc));
+    }
+    Ok(())
+}
+
+fn render_one(
+    pdf: Option<&'static Pdfium>,
+    cache: &mut Option<(u64, u64, PdfDocument<'static>)>,
+    doc_id: u64,
+    bytes: &[u8],
+    page: u16,
+    w: i32,
+    h: i32,
+) -> Result<String, String> {
+    ensure_doc(pdf, cache, doc_id, bytes)?;
+    let doc = &cache.as_ref().unwrap().2;
+    let pages = doc.pages();
+    let pg = pages.get(page).map_err(|e| e.to_string())?;
+    let cfg = PdfRenderConfig::new()
+        .set_target_width(w.max(1))
+        .set_target_height(h.max(1));
+    let bmp = pg.render_with_config(&cfg).map_err(|e| e.to_string())?;
+    let img = bmp.as_image();
+    let mut buf: Vec<u8> = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(B64.encode(&buf))
+}
+
+fn render_worker(rx: crossbeam_channel::Receiver<RenderJob>) {
+    let pdf: Option<&'static Pdfium> = pdfium_dll_path()
+        .and_then(|p| Pdfium::bind_to_library(&p).ok())
+        .map(|b| Box::leak(Box::new(Pdfium::new(b))) as &'static Pdfium);
+    let mut cache: Option<(u64, u64, PdfDocument<'static>)> = None;
+    while let Ok(job) = rx.recv() {
+        match job {
+            RenderJob::Render { doc_id, bytes, page, w, h, reply } => {
+                let out = render_one(pdf, &mut cache, doc_id, &bytes, page, w, h);
+                let _ = reply.send(out);
+            }
+            RenderJob::Text { doc_id, bytes, page, reply } => {
+                let out = (|| -> Result<String, String> {
+                    ensure_doc(pdf, &mut cache, doc_id, &bytes)?;
+                    let doc = &cache.as_ref().unwrap().2;
+                    let pages = doc.pages();
+                    let pg = pages.get(page).map_err(|e| e.to_string())?;
+                    let t = pg.text().map_err(|e| e.to_string())?;
+                    let s = t.all();
+                    Ok(s)
+                })();
+                let _ = reply.send(out);
+            }
+            RenderJob::Find { doc_id, bytes, query, reply } => {
+                let out = (|| -> Result<Vec<u32>, String> {
+                    ensure_doc(pdf, &mut cache, doc_id, &bytes)?;
+                    let doc = &cache.as_ref().unwrap().2;
+                    let pages = doc.pages();
+                    let ql = query.to_lowercase();
+                    let mut hits: Vec<u32> = Vec::new();
+                    for i in 0..pages.len() {
+                        if let Ok(pg) = pages.get(i) {
+                            if let Ok(t) = pg.text() {
+                                if t.all().to_lowercase().contains(&ql) {
+                                    hits.push(i as u32 + 1);
+                                }
+                            }
+                        }
+                    }
+                    Ok(hits)
+                })();
+                let _ = reply.send(out);
+            }
+        }
+    }
+}
+
+fn render_tx() -> &'static crossbeam_channel::Sender<RenderJob> {
+    RENDER_TX.get_or_init(|| {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let n = std::thread::available_parallelism().map(|v| v.get()).unwrap_or(4).min(4).max(2);
+        for _ in 0..n {
+            let rx2 = rx.clone();
+            std::thread::spawn(move || render_worker(rx2));
+        }
+        tx
+    })
+}
+
+fn doc_bytes(state: &State<AppState>, doc_id: u64) -> Result<Vec<u8>, String> {
+    let docs = state.docs.lock().unwrap();
+    docs.get(&doc_id).ok_or_else(|| "document not found".to_string()).map(|v| v.clone())
+}
+
+#[tauri::command]
+fn render_page_png(state: State<AppState>, doc_id: u64, page_index: u16, target_width: i32, target_height: i32) -> Result<String, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    render_tx()
+        .send(RenderJob::Render { doc_id, bytes, page: page_index, w: target_width, h: target_height, reply: tx })
+        .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn render_pages_png(state: State<AppState>, doc_id: u64, jobs: Vec<(u16, i32, i32)>) -> Result<Vec<Option<String>>, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    let tx = render_tx();
+    let mut rxs = Vec::with_capacity(jobs.len());
+    for (page, w, h) in jobs {
+        let (rtx, rrx) = std::sync::mpsc::channel();
+        tx.send(RenderJob::Render { doc_id, bytes: bytes.clone(), page, w, h, reply: rtx })
+            .map_err(|e| e.to_string())?;
+        rxs.push(rrx);
+    }
+    let mut out = Vec::with_capacity(rxs.len());
+    for rrx in rxs {
+        out.push(rrx.recv().ok().and_then(|r| r.ok()));
+    }
+    Ok(out)
+}
+
+fn prune_thumb_cache(dir: &std::path::Path, max_files: usize) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut entries: Vec<(std::time::SystemTime, std::path::PathBuf)> = rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let p = e.path();
+                let m = e.metadata().ok()?;
+                if m.is_file() { Some((m.modified().ok()?, p)) } else { None }
+            })
+            .collect();
+        if entries.len() > max_files {
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            let keep = max_files * 3 / 4;
+            let del = entries.len().saturating_sub(keep);
+            for (_, p) in entries.into_iter().take(del) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn render_thumb_png(state: State<AppState>, doc_id: u64, page: u16, w: i32, h: i32) -> Result<String, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    let hash = fnv(&bytes);
+    let dir = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("PDFStudio")
+        .join("thumbcache");
+    let file = dir.join(format!("{hash:x}_{page}_{w}x{h}.png"));
+    if let Ok(data) = std::fs::read(&file) {
+        return Ok(B64.encode(&data));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    render_tx()
+        .send(RenderJob::Render { doc_id, bytes, page, w, h, reply: tx })
+        .map_err(|e| e.to_string())?;
+    let b64 = rx.recv().map_err(|e| e.to_string())??;
+    if let Ok(raw) = B64.decode(b64.as_bytes()) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&file, raw);
+        prune_thumb_cache(&dir, 500);
+    }
+    Ok(b64)
+}
+
+#[tauri::command]
+fn pdfium_page_text(state: State<AppState>, doc_id: u64, page_index: u16) -> Result<String, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    render_tx()
+        .send(RenderJob::Text { doc_id, bytes, page: page_index, reply: tx })
+        .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn pdfium_find(state: State<AppState>, doc_id: u64, query: String) -> Result<Vec<u32>, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    render_tx()
+        .send(RenderJob::Find { doc_id, bytes, query, reply: tx })
+        .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn startup_file() -> Option<String> {
+    std::env::args()
+        .skip(1)
+        .find(|a| !a.starts_with('-') && a.to_lowercase().ends_with(".pdf") && std::path::Path::new(a).exists())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState {
+            docs: Mutex::new(HashMap::new()),
+            counter: AtomicU64::new(0),
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_document,
+            rotate_pages,
+            delete_pages,
+            reorder_pages,
+            merge_document,
+            extract_pages_to,
+            save_document,
+            get_text,
+            set_metadata,
+            watermark,
+            crop_pages,
+            optimize,
+            redact,
+            redact_content,
+            set_metadata_xmp,
+            add_outline,
+            fill_form,
+            insert_document,
+            split_to,
+            save_document_ex,
+            prep_pdfa,
+            read_file_base64,
+            insert_blank_page,
+            export_text,
+            add_attachment,
+            compare_documents,
+            add_form_field,
+            add_layer,
+            add_layer_text,
+            batch_process,
+            enable_portfolio,
+            add_header_footer,
+            edit_text,
+            add_text_content,
+            whiteout,
+            pdfa_check,
+            analyze_text_runs,
+            edit_text_run,
+            analyze_images,
+            replace_image,
+            move_image,
+            edit_text_run_reflow,
+            reflow_edit_run,
+            analyze_shapes,
+            delete_shape,
+            recolor_shape,
+            move_shape,
+            add_image_stamp,
+            sign_document,
+            verify_document,
+            ocr_page,
+            pdfium_ready,
+            render_page_png,
+            render_pages_png,
+            render_thumb_png,
+            pdfium_page_text,
+            pdfium_find,
+            startup_file,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running PDF Studio");
+}
