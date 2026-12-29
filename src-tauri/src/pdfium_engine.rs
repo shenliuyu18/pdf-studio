@@ -260,3 +260,222 @@ mod tests {
         assert!(remove_security_bytes(&plain).is_ok());
     }
 }
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CharBox {
+    pub ch: String,
+    pub index: i32,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub size: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchHit {
+    pub page: u32,
+    /// [x, y, width, height] in PDF points (bottom-left origin).
+    pub rect: [f32; 4],
+}
+
+pub struct RawPage {
+    pub b: &'static dyn PdfiumLibraryBindings,
+    pub h: FPDF_PAGE,
+}
+
+impl RawPage {
+    pub fn open(b: &'static dyn PdfiumLibraryBindings, doc: FPDF_DOCUMENT, page_index0: i32) -> Result<Self, String> {
+        let h = b.FPDF_LoadPage(doc, page_index0);
+        if h.is_null() {
+            return Err(format!("PDFium 加载页面 {} 失败", page_index0 + 1));
+        }
+        Ok(Self { b, h })
+    }
+}
+
+impl Drop for RawPage {
+    fn drop(&mut self) {
+        self.b.FPDF_ClosePage(self.h);
+    }
+}
+
+fn page_char_boxes_inner(b: &dyn PdfiumLibraryBindings, page_h: FPDF_PAGE) -> Result<Vec<CharBox>, String> {
+    let tp_h = b.FPDFText_LoadPage(page_h);
+    if tp_h.is_null() {
+        return Err("PDFium 文本页不可用".to_string());
+    }
+    let count = b.FPDFText_CountChars(tp_h).max(0);
+    let mut out = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let uni = b.FPDFText_GetUnicode(tp_h, i);
+        if uni == 0 || (uni < 32 && uni != 0x20) {
+            continue;
+        }
+        let Some(ch) = char::from_u32(uni) else { continue };
+        let (mut l, mut r, mut bt, mut tp) = (0f64, 0f64, 0f64, 0f64);
+        if !b.is_true(b.FPDFText_GetCharBox(tp_h, i, &mut l, &mut r, &mut bt, &mut tp)) {
+            continue;
+        }
+        let size = b.FPDFText_GetFontSize(tp_h, i) as f32;
+        out.push(CharBox {
+            ch: ch.to_string(),
+            index: i,
+            x0: (l.min(r)) as f32,
+            x1: (l.max(r)) as f32,
+            y0: (bt.min(tp)) as f32,
+            y1: (bt.max(tp)) as f32,
+            size: size.abs(),
+        });
+    }
+    b.FPDFText_ClosePage(tp_h);
+    Ok(out)
+}
+
+pub fn page_char_boxes(bytes: &[u8], page_index0: u32) -> Result<Vec<CharBox>, String> {
+    let _lock = PDFIUM_OP_LOCK.lock().unwrap();
+    let p = shared_pdfium()?;
+    let b = p.bindings();
+    let raw = RawDoc::open(b, bytes, None)?;
+    let pg = RawPage::open(b, raw.h, page_index0 as i32)?;
+    page_char_boxes_inner(b, pg.h)
+}
+
+fn search_page_inner(
+    b: &dyn PdfiumLibraryBindings,
+    page_h: FPDF_PAGE,
+    page_num1: u32,
+    query: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+) -> Vec<SearchHit> {
+    let tp_h = b.FPDFText_LoadPage(page_h);
+    if tp_h.is_null() {
+        return Vec::new();
+    }
+    // Empirically verified on bundled pdfium.dll: bit 0 set => case-sensitive, clear => case-insensitive.
+    let mut flags: u32 = 0;
+    if case_sensitive {
+        flags |= 1;
+    }
+    if whole_word {
+        flags |= 2;
+    }
+    let sch = b.FPDFText_FindStart_str(tp_h, query, flags as _, 0);
+    if sch.is_null() {
+        b.FPDFText_ClosePage(tp_h);
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    let mut guard_iters = 0;
+    while b.is_true(b.FPDFText_FindNext(sch)) {
+        guard_iters += 1;
+        if guard_iters > 50_000 {
+            break;
+        }
+        let start = b.FPDFText_GetSchResultIndex(sch);
+        let cnt = b.FPDFText_GetSchCount(sch);
+        if cnt <= 0 {
+            continue;
+        }
+        let nrects = b.FPDFText_CountRects(tp_h, start, cnt);
+        if nrects <= 0 {
+            continue;
+        }
+        for ridx in 0..nrects {
+            let (mut l, mut t, mut r, mut bt) = (0f64, 0f64, 0f64, 0f64);
+            if !b.is_true(b.FPDFText_GetRect(tp_h, ridx, &mut l, &mut t, &mut r, &mut bt)) {
+                continue;
+            }
+            let x0 = l.min(r) as f32;
+            let x1 = l.max(r) as f32;
+            let y0 = bt.min(t) as f32;
+            let y1 = bt.max(t) as f32;
+            if x1 > x0 && y1 > y0 {
+                hits.push(SearchHit { page: page_num1, rect: [x0, y0, x1 - x0, y1 - y0] });
+            }
+        }
+    }
+    b.FPDFText_FindClose(sch);
+    b.FPDFText_ClosePage(tp_h);
+    hits
+}
+
+pub fn search_all_pages(bytes: &[u8], query: &str, case_sensitive: bool, whole_word: bool) -> Result<Vec<SearchHit>, String> {
+    if query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let _lock = PDFIUM_OP_LOCK.lock().unwrap();
+    let p = shared_pdfium()?;
+    let b = p.bindings();
+    let raw = RawDoc::open(b, bytes, None)?;
+    let n = b.FPDF_GetPageCount(raw.h).max(0);
+    let mut all = Vec::new();
+    for idx in 0..n {
+        let pg = RawPage::open(b, raw.h, idx)?;
+        all.extend(search_page_inner(b, pg.h, (idx as u32) + 1, query, case_sensitive, whole_word));
+    }
+    Ok(all)
+}
+
+#[cfg(test)]
+mod m2_geom_tests {
+    use super::*;
+    use pdf_core::font_embed::{self, TextRunSpec};
+    use lopdf::{dictionary, Object, Stream};
+
+    fn make_cjk_pdf(line_text: &str) -> Vec<u8> {
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let cid = doc.add_object(Stream::new(dictionary! {}, b"".to_vec()));
+        let pid = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![Object::from(0), Object::from(0), Object::from(612), Object::from(792)],
+            "Resources" => dictionary! {},
+            "Contents" => Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => vec![Object::from(pid)], "Count" => 1,
+        }));
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        let chars = font_embed::collect_chars(&[line_text, "前半段后半段"]);
+        let ef = font_embed::embed_cjk_font(&mut doc, &chars, None).unwrap();
+        let r = TextRunSpec::plain(line_text, 60.0, 700.0, 24.0, 0.0);
+        font_embed::append_text_runs(&mut doc, pid, &ef, &[r]).unwrap();
+        pdf_core::save_to_bytes(&doc).unwrap()
+    }
+
+    #[test]
+    fn pdfium_reads_embedded_cjk_exact_and_char_boxes_valid() {
+        if crate::pdfium_dll_path().is_none() {
+            return;
+        }
+        let pdf = make_cjk_pdf("中文排版测试 ABC 123，。");
+        let boxes = page_char_boxes(&pdf, 0).expect("char geometry must work");
+        let joined: String = boxes.iter().map(|b| b.ch.as_str()).collect::<String>().replace(' ', "");
+        assert_eq!(joined, "中文排版测试ABC123，。");
+        assert!(!joined.contains('?'));
+        for b in &boxes {
+            assert!(b.x1 > b.x0 && b.y1 > b.y0, "positive box: {:?}", b);
+        }
+        let hits = search_all_pages(&pdf, "排版测试", false, false).unwrap();
+        assert!(!hits.is_empty(), "search phrase must hit");
+        assert!(hits.iter().all(|h| h.page == 1 && h.rect[2] > 10.0 && h.rect[3] > 5.0));
+        assert!(search_all_pages(&pdf, "排版测试", true, false).is_ok());
+    }
+
+    #[test]
+    fn pdfium_search_is_case_sensitive_when_requested() {
+        if crate::pdfium_dll_path().is_none() {
+            return;
+        }
+        let pdf = make_cjk_pdf("Hello World");
+        assert!(!search_all_pages(&pdf, "hello world", false, false).unwrap().is_empty());
+        assert!(search_all_pages(&pdf, "hello world", true, false).unwrap().is_empty());
+        assert!(!search_all_pages(&pdf, "Hello World", true, false).unwrap().is_empty());
+    }
+}
+

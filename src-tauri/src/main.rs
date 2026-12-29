@@ -984,6 +984,18 @@ fn pdfium_page_text(state: State<AppState>, doc_id: u64, page_index: u16) -> Res
 }
 
 #[tauri::command]
+fn page_text_geometry(state: State<AppState>, doc_id: u64, page_index: u16) -> Result<Vec<pdfium_engine::CharBox>, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    pdfium_engine::page_char_boxes(&bytes, page_index as u32)
+}
+
+#[tauri::command]
+fn search_text_precise(state: State<AppState>, doc_id: u64, query: String, case_sensitive: Option<bool>, whole_word: Option<bool>) -> Result<Vec<pdfium_engine::SearchHit>, String> {
+    let bytes = doc_bytes(&state, doc_id)?;
+    pdfium_engine::search_all_pages(&bytes, &query, case_sensitive.unwrap_or(false), whole_word.unwrap_or(false))
+}
+
+#[tauri::command]
 fn pdfium_find(state: State<AppState>, doc_id: u64, query: String) -> Result<Vec<u32>, String> {
     let bytes = doc_bytes(&state, doc_id)?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1070,6 +1082,8 @@ fn main() {
             render_thumb_png,
             pdfium_page_text,
             pdfium_find,
+            page_text_geometry,
+            search_text_precise,
             startup_file,
         ])
         .run(tauri::generate_context!())
