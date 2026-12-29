@@ -24,7 +24,7 @@ use pdfium_render::prelude::*;
 use tauri::State;
 
 struct AppState {
-    docs: Mutex<HashMap<u64, Vec<u8>>>,
+    docs: Mutex<HashMap<u64, doc_state::DocEntry>>,
     counter: AtomicU64,
 }
 
@@ -32,28 +32,118 @@ fn estr<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct OpenResult {
     doc_id: u64,
     info: PdfInfo,
     base64: String,
+    #[serde(default)]
+    source_encrypted: bool,
+    #[serde(default)]
+    unlocked: bool,
 }
 
 fn encode(bytes: &[u8]) -> String {
     B64.encode(bytes)
 }
 
-#[tauri::command]
-fn open_document(state: State<AppState>, path: String) -> Result<OpenResult, String> {
-    let bytes = std::fs::read(&path).map_err(estr)?;
-    let doc = pdf_core::load(&bytes).map_err(estr)?;
+fn open_bytes_result(doc_id: u64, bytes: Vec<u8>, password: Option<&str>) -> Result<(OpenResult, doc_state::DocEntry), String> {
+    let is_enc = pdf_core::load(&bytes).map_err(estr)?.is_encrypted();
+    let (work_bytes, unlocked) = if is_enc {
+        match password.filter(|p| !p.is_empty()) {
+            Some(pw) => (pdfium_engine::unlock_pdf_bytes(&bytes, pw)?, true),
+            None => (bytes.clone(), false),
+        }
+    } else {
+        (bytes, true)
+    };
+    let doc = pdf_core::load(&work_bytes).map_err(estr)?;
     let info = pdf_core::info(&doc);
+    let base64 = encode(&work_bytes);
+    let entry = doc_state::DocEntry::new(work_bytes, is_enc);
+    Ok((OpenResult { doc_id, info, base64, source_encrypted: is_enc, unlocked }, entry))
+}
+
+#[tauri::command]
+fn open_document(state: State<AppState>, path: String, password: Option<String>) -> Result<OpenResult, String> {
+    let bytes = std::fs::read(&path).map_err(estr)?;
     let id = state.counter.fetch_add(1, Ordering::SeqCst) + 1;
-    state.docs.lock().unwrap().insert(id, bytes.clone());
+    let (res, entry) = open_bytes_result(id, bytes, password.as_deref())?;
+    state.docs.lock().unwrap().insert(id, entry);
+    Ok(res)
+}
+
+#[tauri::command]
+fn unlock_document(state: State<AppState>, doc_id: u64, password: String) -> Result<OpenResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let was_enc = pdf_core::load(&raw).map(|d| d.is_encrypted()).unwrap_or(false);
+    let out = pdfium_engine::unlock_pdf_bytes(&raw, &password)?;
+    let doc = pdf_core::load(&out).map_err(estr)?;
+    let info = pdf_core::info(&doc);
+    let mut docs = state.docs.lock().unwrap();
+    let entry = docs.get_mut(&doc_id).ok_or_else(|| "document not found".to_string())?;
+    let source_enc = entry.original_encrypted || was_enc;
+    entry.reset_decrypted(out.clone());
     Ok(OpenResult {
-        doc_id: id,
+        doc_id,
         info,
-        base64: encode(&bytes),
+        base64: encode(&out),
+        source_encrypted: source_enc,
+        unlocked: true,
+    })
+}
+
+#[tauri::command]
+fn remove_password(state: State<AppState>, doc_id: u64) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let out = pdfium_engine::remove_security_bytes(&raw)?;
+    let mut docs = state.docs.lock().unwrap();
+    doc_state::commit_map_bytes(&mut docs, doc_id, out.clone())?;
+    Ok(encode(&out))
+}
+
+#[tauri::command]
+fn undo_document(state: State<AppState>, doc_id: u64) -> Result<String, String> {
+    let mut docs = state.docs.lock().unwrap();
+    let entry = docs.get_mut(&doc_id).ok_or_else(|| "document not found".to_string())?;
+    entry.undo().ok_or_else(|| "没有可撤销的文档修改".to_string())?;
+    Ok(encode(&entry.bytes))
+}
+
+#[tauri::command]
+fn redo_document(state: State<AppState>, doc_id: u64) -> Result<String, String> {
+    let mut docs = state.docs.lock().unwrap();
+    let entry = docs.get_mut(&doc_id).ok_or_else(|| "document not found".to_string())?;
+    entry.redo().ok_or_else(|| "没有可重做的文档修改".to_string())?;
+    Ok(encode(&entry.bytes))
+}
+
+#[derive(Serialize)]
+struct DocStateInfo {
+    rev: u64,
+    dirty: bool,
+    undo_len: usize,
+    redo_len: usize,
+    encrypted: bool,
+    page_count: usize,
+    original_encrypted: bool,
+}
+
+#[tauri::command]
+fn get_document_state(state: State<AppState>, doc_id: u64) -> Result<DocStateInfo, String> {
+    let docs = state.docs.lock().unwrap();
+    let entry = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?;
+    let (encrypted, page_count) = pdf_core::load(&entry.bytes)
+        .map(|d| (d.is_encrypted(), d.get_pages().len()))
+        .unwrap_or((false, 0));
+    Ok(DocStateInfo {
+        rev: entry.rev,
+        dirty: entry.dirty,
+        undo_len: entry.undo.len(),
+        redo_len: entry.redo.len(),
+        encrypted,
+        page_count,
+        original_encrypted: entry.original_encrypted,
     })
 }
 
@@ -62,15 +152,12 @@ fn mutate<F>(state: &State<AppState>, doc_id: u64, f: F) -> Result<String, Strin
 where
     F: FnOnce(&mut pdf_core::Document) -> pdf_core::Result<()>,
 {
-    let mut docs = state.docs.lock().unwrap();
-    let bytes = docs
-        .get(&doc_id)
-        .ok_or_else(|| "document not found".to_string())?
-        .clone();
+    let bytes = doc_bytes(state, doc_id)?;
     let mut doc = pdf_core::load(&bytes).map_err(estr)?;
     f(&mut doc).map_err(estr)?;
     let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
-    docs.insert(doc_id, out.clone());
+    let mut docs = state.docs.lock().unwrap();
+    doc_state::commit_map_bytes(&mut docs, doc_id, out.clone())?;
     Ok(encode(&out))
 }
 
@@ -102,15 +189,12 @@ fn merge_document(
 ) -> Result<String, String> {
     let other_bytes = std::fs::read(&other_path).map_err(estr)?;
     let other = pdf_core::load(&other_bytes).map_err(estr)?;
-    let mut docs = state.docs.lock().unwrap();
-    let bytes = docs
-        .get(&doc_id)
-        .ok_or_else(|| "document not found".to_string())?
-        .clone();
+    let bytes = doc_bytes(&state, doc_id)?;
     let base = pdf_core::load(&bytes).map_err(estr)?;
     let merged = pdf_core::merge(vec![base, other]).map_err(estr)?;
     let out = pdf_core::save_to_bytes(&merged).map_err(estr)?;
-    docs.insert(doc_id, out.clone());
+    let mut docs = state.docs.lock().unwrap();
+    doc_state::commit_map_bytes(&mut docs, doc_id, out.clone())?;
     Ok(encode(&out))
 }
 
@@ -122,10 +206,7 @@ fn extract_pages_to(
     save_path: String,
 ) -> Result<(), String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs
-        .get(&doc_id)
-        .ok_or_else(|| "document not found".to_string())?
-        .clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     let out_doc = pdf_core::extract_pages(&doc, &keep).map_err(estr)?;
     let out = pdf_core::save_to_bytes(&out_doc).map_err(estr)?;
@@ -141,10 +222,7 @@ fn save_document(
     annots: Vec<Annotation>,
 ) -> Result<(), String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs
-        .get(&doc_id)
-        .ok_or_else(|| "document not found".to_string())?
-        .clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let mut doc = pdf_core::load(&bytes).map_err(estr)?;
     if !annots.is_empty() {
         pdf_core::annotate::apply_annotations(&mut doc, &annots).map_err(estr)?;
@@ -157,10 +235,7 @@ fn save_document(
 #[tauri::command]
 fn get_text(state: State<AppState>, doc_id: u64) -> Result<Vec<String>, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs
-        .get(&doc_id)
-        .ok_or_else(|| "document not found".to_string())?
-        .clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     Ok(pdf_core::extract_text(&doc))
 }
@@ -223,19 +298,19 @@ fn fill_form(state: State<AppState>, doc_id: u64, values: HashMap<String, String
 fn insert_document(state: State<AppState>, doc_id: u64, other_path: String, position: usize) -> Result<String, String> {
     let ob = std::fs::read(&other_path).map_err(estr)?;
     let other = pdf_core::load(&ob).map_err(estr)?;
-    let mut docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_bytes(&state, doc_id)?;
     let base = pdf_core::load(&bytes).map_err(estr)?;
     let merged = pdf_core::pro::insert_pages(base, other, position).map_err(estr)?;
     let out = pdf_core::save_to_bytes(&merged).map_err(estr)?;
-    docs.insert(doc_id, out.clone());
+    let mut docs = state.docs.lock().unwrap();
+    doc_state::commit_map_bytes(&mut docs, doc_id, out.clone())?;
     Ok(encode(&out))
 }
 
 #[tauri::command]
 fn split_to(state: State<AppState>, doc_id: u64, ranges: Vec<(u32, u32)>, dir: String, prefix: String) -> Result<Vec<String>, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     let parts = pdf_core::pro::split(&doc, &ranges).map_err(estr)?;
     let base = if prefix.is_empty() { "split".to_string() } else { prefix };
@@ -248,7 +323,7 @@ fn split_to(state: State<AppState>, doc_id: u64, ranges: Vec<(u32, u32)>, dir: S
     Ok(paths)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct MetaIn {
     #[serde(default)]
     title: String,
@@ -260,7 +335,7 @@ struct MetaIn {
     keywords: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct SaveOpts {
     path: String,
     #[serde(default)]
@@ -273,11 +348,8 @@ struct SaveOpts {
     meta: Option<MetaIn>,
 }
 
-#[tauri::command]
-fn save_document_ex(state: State<AppState>, doc_id: u64, opts: SaveOpts) -> Result<(), String> {
-    let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
-    let mut doc = pdf_core::load(&bytes).map_err(estr)?;
+fn build_save_output(bytes: &[u8], opts: &SaveOpts) -> Result<Vec<u8>, String> {
+    let mut doc = pdf_core::load(bytes).map_err(estr)?;
     if !opts.annots.is_empty() {
         if opts.flatten {
             pdf_core::annotate::apply_annotations(&mut doc, &opts.annots).map_err(estr)?;
@@ -291,8 +363,24 @@ fn save_document_ex(state: State<AppState>, doc_id: u64, opts: SaveOpts) -> Resu
     if let Some(enc) = &opts.encrypt {
         pdf_core::encrypt(&mut doc, enc).map_err(estr)?;
     }
-    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    pdf_core::save_to_bytes(&doc).map_err(estr)
+}
+
+#[tauri::command]
+fn save_document_ex(state: State<AppState>, doc_id: u64, opts: SaveOpts) -> Result<(), String> {
+    let entry_bytes = doc_bytes(&state, doc_id)?;
+    let out = build_save_output(&entry_bytes, &opts)?;
     std::fs::write(&opts.path, out).map_err(estr)?;
+    let mut docs = state.docs.lock().unwrap();
+    if let Some(entry) = docs.get_mut(&doc_id) {
+        if let Some(m) = &opts.meta {
+            let mut work = pdf_core::load(&entry.bytes).map_err(estr)?;
+            pdf_core::pro::set_xmp(&mut work, &m.title, &m.author, &m.subject, &m.keywords).map_err(estr)?;
+            let nb = pdf_core::save_to_bytes(&work).map_err(estr)?;
+            entry.commit(nb);
+        }
+        entry.mark_saved();
+    }
     Ok(())
 }
 
@@ -316,7 +404,7 @@ fn add_image_stamp(state: State<AppState>, doc_id: u64, page: u32, image_base64:
 #[tauri::command]
 fn sign_document(state: State<AppState>, doc_id: u64, sig_path: String, signer: String) -> Result<pdf_core::sign::SignatureInfo, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let (blob, info) = pdf_core::sign_bytes(&bytes, &signer).map_err(estr)?;
     std::fs::write(&sig_path, blob).map_err(estr)?;
     Ok(info)
@@ -325,7 +413,7 @@ fn sign_document(state: State<AppState>, doc_id: u64, sig_path: String, signer: 
 #[tauri::command]
 fn verify_document(state: State<AppState>, doc_id: u64, sig_path: String) -> Result<pdf_core::sign::SignatureInfo, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let blob = std::fs::read(&sig_path).map_err(estr)?;
     pdf_core::verify_bytes(&bytes, &blob).map_err(estr)
 }
@@ -438,7 +526,7 @@ fn ocr_page(state: State<AppState>, doc_id: u64, page: u32, png_base64: String, 
     let tsv = String::from_utf8_lossy(&output.stdout);
     let (pt_w, pt_h) = {
         let docs = state.docs.lock().unwrap();
-        let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+        let bytes = doc_state::map_bytes(&docs, doc_id)?;
         let doc = pdf_core::load(&bytes).map_err(estr)?;
         let info = pdf_core::info(&doc);
         info.page_sizes.get((page - 1) as usize).copied().unwrap_or((612.0, 792.0))
@@ -474,7 +562,7 @@ fn insert_blank_page(state: State<AppState>, doc_id: u64, position: u32, width: 
 #[tauri::command]
 fn export_text(state: State<AppState>, doc_id: u64, path: String) -> Result<(), String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     let texts = pdf_core::extract_text(&doc);
     let joined = texts
@@ -565,7 +653,7 @@ fn whiteout(state: State<AppState>, doc_id: u64, page: u32, x: f32, y: f32, w: f
 #[tauri::command]
 fn pdfa_check(state: State<AppState>, doc_id: u64) -> Result<pdf_core::pro::PdfaReport, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     Ok(pdf_core::pro::pdfa_check(&doc))
 }
@@ -573,7 +661,7 @@ fn pdfa_check(state: State<AppState>, doc_id: u64) -> Result<pdf_core::pro::Pdfa
 #[tauri::command]
 fn analyze_text_runs(state: State<AppState>, doc_id: u64, page: u32) -> Result<Vec<pdf_core::TextRun>, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     pdf_core::analyze_text_runs(&doc, page).map_err(estr)
 }
@@ -586,7 +674,7 @@ fn edit_text_run(state: State<AppState>, doc_id: u64, page: u32, run_index: usiz
 #[tauri::command]
 fn analyze_images(state: State<AppState>, doc_id: u64, page: u32) -> Result<Vec<pdf_core::ImagePlacement>, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     pdf_core::analyze_images(&doc, page).map_err(estr)
 }
@@ -615,7 +703,7 @@ fn reflow_edit_run(state: State<AppState>, doc_id: u64, page: u32, run_index: us
 #[tauri::command]
 fn analyze_shapes(state: State<AppState>, doc_id: u64, page: u32) -> Result<Vec<pdf_core::Shape>, String> {
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let doc = pdf_core::load(&bytes).map_err(estr)?;
     pdf_core::analyze_shapes(&doc, page).map_err(estr)
 }
@@ -640,7 +728,7 @@ fn compare_documents(state: State<AppState>, doc_id: u64, other_path: String) ->
     let ob = std::fs::read(&other_path).map_err(estr)?;
     let other = pdf_core::load(&ob).map_err(estr)?;
     let docs = state.docs.lock().unwrap();
-    let bytes = docs.get(&doc_id).ok_or_else(|| "document not found".to_string())?.clone();
+    let bytes = doc_state::map_bytes(&docs, doc_id)?;
     let cur = pdf_core::load(&bytes).map_err(estr)?;
     Ok(pdf_core::pro::compare_docs(&cur, &other))
 }
@@ -807,7 +895,7 @@ fn render_tx() -> &'static crossbeam_channel::Sender<RenderJob> {
 
 fn doc_bytes(state: &State<AppState>, doc_id: u64) -> Result<Vec<u8>, String> {
     let docs = state.docs.lock().unwrap();
-    docs.get(&doc_id).ok_or_else(|| "document not found".to_string()).map(|v| v.clone())
+    doc_state::map_bytes(&docs, doc_id)
 }
 
 #[tauri::command]
@@ -921,6 +1009,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_document,
+            unlock_document,
+            remove_password,
+            undo_document,
+            redo_document,
+            get_document_state,
             rotate_pages,
             delete_pages,
             reorder_pages,
@@ -1028,5 +1121,93 @@ mod tests {
         assert_eq!(fallback.len(), 2);
         assert_eq!(fallback[0], ("chi_sim+eng".to_string(), None));
         assert_eq!(fallback[1], ("eng".to_string(), None));
+    }
+
+    fn m1_sample_pdf() -> Vec<u8> {
+        use lopdf::{dictionary, Document, Stream};
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let mut kids = Vec::new();
+        for i in 0..2 {
+            let data = format!("BT /F1 14 Tf 50 700 Td (Page {i}) Tj ET");
+            let sid = doc.add_object(Stream::new(dictionary! {}, data.into_bytes()));
+            let pid = doc.add_object(dictionary! {
+                "Type" => "Page", "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+                "Contents" => sid,
+            });
+            kids.push(lopdf::Object::from(pid));
+        }
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 2 }));
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        pdf_core::save_to_bytes(&doc).unwrap()
+    }
+
+    fn m1_enc_pdf(pw: &str) -> Vec<u8> {
+        let mut doc = pdf_core::load(&m1_sample_pdf()).unwrap();
+        pdf_core::encrypt(&mut doc, &pdf_core::EncryptOptions {
+            user_password: pw.to_string(),
+            owner_password: "owner".to_string(),
+            ..Default::default()
+        }).unwrap();
+        pdf_core::save_to_bytes(&doc).unwrap()
+    }
+
+    #[test]
+    fn m1_open_bytes_encrypted_states() {
+        let enc = m1_enc_pdf("pw123");
+        let (r0, e0) = open_bytes_result(1, enc.clone(), None).unwrap();
+        assert!(r0.source_encrypted && !r0.unlocked && r0.info.encrypted);
+        assert_eq!(e0.bytes, enc);
+        assert!(open_bytes_result(2, enc.clone(), Some("bad-pw")).is_err());
+        let (r1, e1) = open_bytes_result(3, enc, Some("pw123")).unwrap();
+        assert!(r1.source_encrypted && r1.unlocked && !r1.info.encrypted);
+        assert_eq!(r1.info.page_count, 2);
+        assert!(!pdf_core::load(&e1.bytes).unwrap().is_encrypted());
+    }
+
+    #[test]
+    fn m1_build_save_output_idempotent() {
+        let plain = m1_sample_pdf();
+        let opts = SaveOpts {
+            path: "unused.pdf".into(),
+            annots: vec![Annotation {
+                page: 1,
+                kind: pdf_core::AnnKind::Rect,
+                color: [1.0, 0.0, 0.0],
+                opacity: 1.0,
+                line_width: 2.0,
+                rect: Some([10.0, 10.0, 40.0, 30.0]),
+                line: None,
+                points: None,
+                text: None,
+                pos: None,
+                font_size: 10.0,
+            }],
+            flatten: false,
+            encrypt: None,
+            meta: Some(MetaIn { title: "T".into(), author: "A".into(), subject: "".into(), keywords: "".into() }),
+        };
+        let out1 = build_save_output(&plain, &opts).unwrap();
+        let out2 = build_save_output(&plain, &opts).unwrap();
+        let d1 = pdf_core::load(&out1).unwrap();
+        let d2 = pdf_core::load(&out2).unwrap();
+        let annots_count = |doc: &pdf_core::Document| -> usize {
+            doc.get_pages().values().map(|id| {
+                let arr = doc.get_object(*id).ok().and_then(|o| o.as_dict().ok())
+                    .and_then(|d| d.get(b"Annots").ok())
+                    .and_then(|o| match o {
+                        lopdf::Object::Array(arr) => Some(arr.len()),
+                        lopdf::Object::Reference(rid) => doc.get_object(*rid).ok().and_then(|x| x.as_array().ok()).map(|a| a.len()),
+                        _ => None,
+                    });
+                arr.unwrap_or(0)
+            }).sum()
+        };
+        assert_eq!(annots_count(&d1), 1);
+        assert_eq!(annots_count(&d2), 1);
     }
 }
