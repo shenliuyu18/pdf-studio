@@ -94,26 +94,31 @@ fn media_box(doc: &Document, page_id: ObjectId) -> [f32; 4] {
 // ---------------------------------------------------------------- watermark
 /// Stamp diagonal text across every page (semi-transparent, behind content colour).
 pub fn watermark(doc: &mut Document, text: &str, opacity: f32, font_size: f32, gray: f32) -> Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let chars = crate::font_embed::collect_chars(&[text]);
+    let ef = crate::font_embed::embed_cjk_font(doc, &chars, None)?;
     let pages: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
-    let esc = escape(text);
+    let approx_w = ef.measure(text, font_size);
     for (_num, id) in pages {
         let [x0, y0, x1, y1] = media_box(doc, id);
         let (w, h) = ((x1 - x0), (y1 - y0));
         let cx = x0 + w * 0.5;
         let cy = y0 + h * 0.5;
-        // rotate 45deg: cos=sin=0.7071; centre the text roughly by offsetting
-        let approx_w = esc.len() as f32 * font_size * 0.5;
         let tx = cx - approx_w * 0.3535;
         let ty = cy - approx_w * 0.3535;
         let g = gray.clamp(0.0, 1.0);
-        let ops = format!(
-            "q\n/GS_wm gs\nBT\n/F_wm {font_size} Tf\n{g} {g} {g} rg\n0.7071 0.7071 -0.7071 0.7071 {tx} {ty} Tm\n({esc}) Tj\nET\nQ\n"
-        );
-        append_content(doc, id, ops.into_bytes(), true, Some(opacity.clamp(0.0, 1.0) as f64))?;
+        let mut run = crate::font_embed::TextRunSpec::plain(text, tx, ty, font_size, g);
+        run.angle_deg = 45.0;
+        let gs = crate::font_embed::ensure_alpha_gs(doc, id, opacity.clamp(0.0, 1.0))?;
+        run.gs = Some(gs);
+        crate::font_embed::append_text_runs(doc, id, &ef, &[run])?;
     }
     Ok(())
 }
 
+#[allow(dead_code)]
 fn escape(s: &str) -> String {
     let mut o = String::new();
     for c in s.chars() {
@@ -527,24 +532,22 @@ pub fn add_ocr_text_layer(doc: &mut Document, page: u32, words: &[(String, f32, 
         .get(&page)
         .copied()
         .ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
-    let mut ops = String::new();
-    let mut n = 0;
-    for (text, x, y, _w, h) in words {
-        let t = escape(text);
-        if t.is_empty() {
-            continue;
-        }
-        let size = (*h).max(1.0);
-        ops.push_str(&format!(
-            "q\nBT\n/F_wm {size} Tf\n3 Tr\n{x} {y} Td\n({t}) Tj\nET\nQ\n"
-        ));
-        n += 1;
-    }
-    if n == 0 {
+    let valid: Vec<&(String, f32, f32, f32, f32)> = words.iter().filter(|w| !w.0.trim().is_empty()).collect();
+    if valid.is_empty() {
         return Ok(0);
     }
-    append_content(doc, id, ops.into_bytes(), true, None)?;
-    Ok(n)
+    let refs: Vec<&str> = valid.iter().map(|w| w.0.as_str()).collect();
+    let chars = crate::font_embed::collect_chars(&refs);
+    let ef = crate::font_embed::embed_cjk_font(doc, &chars, None)?;
+    let mut runs = Vec::with_capacity(valid.len());
+    for (text, x, y, w, h) in valid {
+        let size = (*h).max(1.0);
+        let mut r = crate::font_embed::TextRunSpec::plain(text, *x, *y, size, 0.0);
+        r.invisible = true;
+        r.target_width = Some(*w);
+        runs.push(r);
+    }
+    crate::font_embed::append_text_runs(doc, id, &ef, &runs)
 }
 
 // ---------------------------------------------------------------- PDF/A (best effort)
@@ -1001,13 +1004,13 @@ pub fn add_layer_text(doc: &mut Document, page: u32, text: &str, name: &str, fon
     let [x0, y0, x1, y1] = media_box(doc, id);
     let x = x0 + (x1 - x0) * 0.15;
     let y = y0 + (y1 - y0) * 0.5;
-    let g = gray.clamp(0.0, 1.0);
-    let ops = format!(
-        "q\n/OC /McLyr BDC\nBT\n/F_wm {font_size} Tf\n{g} {g} {g} rg\n{x} {y} Td\n({}) Tj\nET\nEMC\nQ\n",
-        escape(text)
-    );
-    append_content(doc, id, ops.into_bytes(), true, None)?;
-    Ok(())
+    let chars = crate::font_embed::collect_chars(&[text]);
+    let ef = crate::font_embed::embed_cjk_font(doc, &chars, None)?;
+    let res_name = crate::font_embed::attach_font_to_page(doc, id, &ef)?;
+    let run = crate::font_embed::TextRunSpec::plain(text, x, y, font_size, gray.clamp(0.0, 1.0));
+    let inner = String::from_utf8_lossy(&crate::font_embed::build_text_ops(&res_name, &ef, &[run])).into_owned();
+    let ops = format!("q\n/OC /McLyr BDC\n{inner}EMC\nQ\n");
+    doc.add_page_contents(id, ops.into_bytes()).map_err(|e| PdfError::msg(e.to_string()))
 }
 
 #[cfg(test)]
@@ -1059,14 +1062,20 @@ pub fn enable_portfolio(doc: &mut Document, title: &str) -> Result<()> {
 pub fn add_header_footer(doc: &mut Document, header: &str, footer: &str, page_numbers: bool) -> Result<()> {
     let pages: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
     let total = pages.len();
+    let mut char_texts: Vec<&str> = vec![header, footer, "0123456789 /"];
+    let ef = {
+        char_texts.push(header);
+        crate::font_embed::embed_cjk_font(doc, &crate::font_embed::collect_chars(&char_texts), None)?
+    };
     for (num, id) in pages {
         let [x0, y0, x1, y1] = media_box(doc, id);
-        let w = x1 - x0;
-        let mut ops = String::new();
+        let cx = x0 + (x1 - x0) * 0.5;
+        let mut runs = Vec::new();
         if !header.is_empty() {
-            let t = escape(header);
-            let hx = x0 + w * 0.5 - header.chars().count() as f32 * 2.6;
-            ops.push_str(&format!("q\nBT\n/F_wm 10 Tf\n0.3 0.3 0.3 rg\n{hx} {} Td\n({t}) Tj\nET\nQ\n", y1 - 26.0));
+            let hx = cx - ef.measure(header, 10.0) * 0.5;
+            let mut r = crate::font_embed::TextRunSpec::plain(header, hx, y1 - 26.0, 10.0, 0.3);
+            r.color = [0.3, 0.3, 0.3];
+            runs.push(r);
         }
         let foot = if page_numbers {
             let base = if footer.is_empty() { String::new() } else { format!("{footer}   ") };
@@ -1075,12 +1084,13 @@ pub fn add_header_footer(doc: &mut Document, header: &str, footer: &str, page_nu
             footer.to_string()
         };
         if !foot.is_empty() {
-            let t = escape(&foot);
-            let fx = x0 + w * 0.5 - foot.chars().count() as f32 * 2.3;
-            ops.push_str(&format!("q\nBT\n/F_wm 9 Tf\n0.3 0.3 0.3 rg\n{fx} {} Td\n({t}) Tj\nET\nQ\n", y0 + 20.0));
+            let fx = cx - ef.measure(&foot, 9.0) * 0.5;
+            let mut r = crate::font_embed::TextRunSpec::plain(&foot, fx, y0 + 20.0, 9.0, 0.3);
+            r.color = [0.3, 0.3, 0.3];
+            runs.push(r);
         }
-        if !ops.is_empty() {
-            append_content(doc, id, ops.into_bytes(), true, None)?;
+        if !runs.is_empty() {
+            crate::font_embed::append_text_runs(doc, id, &ef, &runs)?;
         }
     }
     Ok(())
@@ -1109,9 +1119,9 @@ mod portfolio_tests {
         let d = Document::load_mem(&crate::save_to_bytes(&doc).unwrap()).unwrap();
         assert!(d.catalog().unwrap().get(b"Collection").is_ok());
         let id = *d.get_pages().get(&1).unwrap();
-        let content = String::from_utf8_lossy(&d.get_page_content(id)).to_string();
-        assert!(content.contains("My Header"));
-        assert!(content.contains("1 / 1"));
+        let extracted = crate::extract_text(&d)[0].clone();
+        assert!(extracted.contains("My Header"), "extracted: {extracted}");
+        assert!(extracted.contains("1 / 1"), "extracted: {extracted}");
     }
 }
 
@@ -1128,24 +1138,33 @@ pub fn whiteout(doc: &mut Document, page: u32, rect: [f32; 4], gray: f32) -> Res
 /// Insert text onto a page at (x,y) baseline (content-level, burned).
 pub fn add_text_content(doc: &mut Document, page: u32, x: f32, y: f32, text: &str, font_size: f32, gray: f32) -> Result<()> {
     let id = doc.get_pages().get(&page).copied().ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
-    let g = gray.clamp(0.0, 1.0);
-    let ops = format!("q\nBT\n/F_wm {font_size} Tf\n{g} {g} {g} rg\n{x} {y} Td\n({}) Tj\nET\nQ\n", escape(text));
-    append_content(doc, id, ops.into_bytes(), true, None)
+    if text.is_empty() {
+        return Ok(());
+    }
+    let chars = crate::font_embed::collect_chars(&[text]);
+    let ef = crate::font_embed::embed_cjk_font(doc, &chars, None)?;
+    let mut r = crate::font_embed::TextRunSpec::plain(text, x, y, font_size, gray.clamp(0.0, 1.0));
+    r.color = [gray.clamp(0.0, 1.0); 3];
+    crate::font_embed::append_text_runs(doc, id, &ef, &[r]).map(|_| ())
 }
 
 /// Cover a rectangular region and write replacement text inside it ("edit text").
 pub fn edit_text(doc: &mut Document, page: u32, rect: [f32; 4], text: &str, font_size: f32, gray: f32) -> Result<()> {
     let id = doc.get_pages().get(&page).copied().ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
     let [x, y, w, h] = rect;
-    let g = gray.clamp(0.0, 1.0);
     let size = if font_size > 0.0 { font_size } else { (h * 0.6).max(6.0) };
     let ty = y + (h - size) * 0.5 + size * 0.2;
-    let ops = format!(
-        "q\n1 1 1 rg\n{x} {y} {w} {h} re f\nQ\nq\nBT\n/F_wm {size} Tf\n{g} {g} {g} rg\n{} {ty} Td\n({}) Tj\nET\nQ\n",
-        x + 2.0,
-        escape(text)
-    );
-    append_content(doc, id, ops.into_bytes(), true, None)
+    let cover = format!("q\n1 1 1 rg\n{x} {y} {w} {h} re f\nQ\n");
+    doc.add_page_contents(id, cover.into_bytes()).map_err(|e| PdfError::msg(e.to_string()))?;
+    if text.is_empty() {
+        return Ok(());
+    }
+    let chars = crate::font_embed::collect_chars(&[text]);
+    let ef = crate::font_embed::embed_cjk_font(doc, &chars, None)?;
+    let g = gray.clamp(0.0, 1.0);
+    let mut r = crate::font_embed::TextRunSpec::plain(text, x + 2.0, ty, size, g);
+    r.color = [g, g, g];
+    crate::font_embed::append_text_runs(doc, id, &ef, &[r]).map(|_| ())
 }
 
 // ---------------------------------------------------------------- PDF/A check
@@ -1382,5 +1401,51 @@ mod tests {
         let cat = d.catalog().unwrap();
         assert!(cat.get(b"Metadata").is_ok());
         assert!(cat.get(b"Outlines").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod cjk_pro_tests {
+    use super::*;
+
+    fn build_blank() -> Document {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let cid = doc.add_object(lopdf::Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let pid = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => dictionary! {},
+            "Contents" => Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::from(pid)], "Count" => 1 }));
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) });
+        doc.trailer.set("Root", cat);
+        doc
+    }
+
+    #[test]
+    fn chinese_watermark_and_header_footer_and_text_extract_exact() {
+        let mut doc = build_blank();
+        watermark(&mut doc, "机密文件", 0.2, 40.0, 0.5).unwrap();
+        add_header_footer(&mut doc, "中文页眉标题", "内部页脚", true).unwrap();
+        add_text_content(&mut doc, 1, 72.0, 500.0, "正文插入中文 ABC", 14.0, 0.0).unwrap();
+        edit_text(&mut doc, 1, [60.0, 400.0, 200.0, 24.0], "覆盖中文文字", 12.0, 0.0).unwrap();
+        add_ocr_text_layer(&mut doc, 1, &[("识别中文词".into(), 72.0, 350.0, 60.0, 12.0)]).unwrap();
+        let d = Document::load_mem(&crate::save_to_bytes(&doc).unwrap()).unwrap();
+        let t = crate::extract_text(&d)[0].clone();
+        for part in ["机密文件", "中文页眉标题", "内部页脚", "正文插入中文 ABC", "覆盖中文文字", "识别中文词"] {
+            assert!(t.contains(part), "missing {part} in extracted: {t}");
+        }
+        assert!(!t.contains('?'), "no ASCII question-mark replacement: {t}");
+    }
+
+    #[test]
+    fn invisible_ocr_layer_extracts_text_but_renders_invisible_mode() {
+        let mut doc = build_blank();
+        add_ocr_text_layer(&mut doc, 1, &[("隐形中文".into(), 50.0, 200.0, 48.0, 12.0)]).unwrap();
+        let content = String::from_utf8_lossy(&doc.get_page_content(doc.get_pages()[&1])).into_owned();
+        assert!(content.contains("3 Tr"));
+        assert!(crate::extract_text(&doc)[0].contains("隐形中文"));
     }
 }

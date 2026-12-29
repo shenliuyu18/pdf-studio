@@ -108,6 +108,20 @@ pub fn apply_annotations(doc: &mut Document, annots: &[Annotation]) -> Result<()
         };
         font.set("F_annot", Object::Reference(font_id));
         resources.set("Font", Object::Dictionary(font));
+        let t_chars = crate::font_embed::collect_chars(&page_annots.iter().filter_map(|a| {
+            if matches!(a.kind, AnnKind::Text) { a.text.as_deref() } else { None }
+        }).collect::<Vec<_>>());
+        let cjk_font = if !t_chars.is_empty() {
+            crate::font_embed::embed_cjk_font(doc, &t_chars, None).ok().map(|ef| {
+                let mut f2 = match resources.get(b"Font") {
+                    Ok(Object::Dictionary(d)) => d.clone(),
+                    _ => lopdf::Dictionary::new(),
+                };
+                f2.set("F_annot_cjk", Object::Reference(ef.font_ref));
+                resources.set("Font", Object::Dictionary(f2));
+                ef
+            })
+        } else { None };
         // ExtGState subdict
         if !gs_map.is_empty() {
             let mut gs = match resources.get(b"ExtGState") {
@@ -197,16 +211,11 @@ pub fn apply_annotations(doc: &mut Document, annots: &[Annotation]) -> Result<()
                     }
                 }
                 AnnKind::Text => {
-                    if let (Some(text), Some([x, y])) = (&a.text, a.pos) {
-                        let escaped = escape_pdf_string(text);
-                        ops.push_str("q\n");
-                        if let Some(name) = &gs_ref {
-                            ops.push_str(&format!("/{name} gs\n"));
-                        }
-                        ops.push_str(&format!(
-                            "BT\n/F_annot {} Tf\n{r} {g} {b} rg\n{x} {y} Td\n({escaped}) Tj\nET\nQ\n",
-                            a.font_size
-                        ));
+                    if let (Some(text), Some([x, y]), Some(ef)) = (&a.text, a.pos, &cjk_font) {
+                        let mut spec = crate::font_embed::TextRunSpec::plain(text, x, y, a.font_size, 0.0);
+                        spec.color = [r, g, b];
+                        spec.gs = gs_ref.clone();
+                        ops.push_str(&String::from_utf8_lossy(&crate::font_embed::build_text_ops("F_annot_cjk", ef, &[spec])));
                     }
                 }
             }
@@ -256,6 +265,7 @@ fn resolve_resources(doc: &Document, page_id: lopdf::ObjectId) -> Option<lopdf::
     None
 }
 
+#[allow(dead_code)]
 fn escape_pdf_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -379,17 +389,31 @@ pub fn apply_as_annots(doc: &mut Document, annots: &[Annotation]) -> Result<()> 
                 let text = a.text.clone().unwrap_or_default();
                 let [x, y] = a.pos.unwrap_or([0.0, 0.0]);
                 let size = a.font_size.max(1.0);
-                let approx_w = text.chars().count() as f32 * size * 0.55;
-                let rect = [x, y, x + approx_w.max(4.0), y + size];
-                let content = format!(
-                    "q\nBT\n/Helv {size} Tf\n{r} {g} {b} rg\n{x} {y} Td\n({}) Tj\nET\nQ\n",
-                    escape_pdf_string(&text)
-                );
-                let ap = form_xobject(doc, rect, content, true);
+                let chars = crate::font_embed::collect_chars(&[text.as_str()]);
+                let ef = crate::font_embed::embed_cjk_font(doc, &chars, None)?;
+                let w_text = ef.measure(&text, size).max(4.0);
+                let w_ap = w_text + 4.0;
+                let h_ap = size * 1.4;
+                let ap_rect_local = [0.0, 0.0, w_ap, h_ap];
+                let rect = [x, y, x + w_ap, y + h_ap];
+                let mut spec = crate::font_embed::TextRunSpec::plain(&text, 2.0, size * 0.3, size, 0.0);
+                spec.color = [r, g, b];
+                let content = crate::font_embed::build_text_ops("F_cjk", &ef, &[spec]);
+                let mut ap_res = lopdf::Dictionary::new();
+                ap_res.set("Font", dictionary! { "F_cjk" => Object::Reference(ef.font_ref) });
+                let ap_dict = dictionary! {
+                    "Type" => "XObject",
+                    "Subtype" => "Form",
+                    "BBox" => rect_array(ap_rect_local),
+                    "Resources" => Object::Dictionary(ap_res),
+                };
+                let mut ap_stream = lopdf::Stream::new(ap_dict, content);
+                ap_stream.compress().ok();
+                let ap = doc.add_object(lopdf::Object::Stream(ap_stream));
                 d = base_annot(page_id, "FreeText", rect, a);
                 d.set("AP", dictionary! { "N" => Object::Reference(ap) });
                 d.set("Contents", Object::string_literal(text));
-                d.set("DA", Object::string_literal(format!("/Helv {size} Tf 0 0 0 rg")));
+                d.set("DA", Object::string_literal(format!("/Helv {size} Tf {r} {g} {b} rg")));
             }
         }
         let annot_id = doc.add_object(d);
@@ -446,12 +470,17 @@ fn form_xobject(doc: &mut Document, bbox: [f32; 4], content: String, need_font: 
 }
 
 fn push_annot(doc: &mut Document, page_id: lopdf::ObjectId, annot_id: lopdf::ObjectId) {
+    let mut arr: Vec<Object> = doc.get_object(page_id).ok()
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|d| d.get(b"Annots").ok())
+        .and_then(|o| match o {
+            Object::Array(a) => Some(a.clone()),
+            Object::Reference(r) => doc.get_object(*r).ok().and_then(|x| x.as_array().ok()).cloned(),
+            _ => None,
+        })
+        .unwrap_or_default();
+    arr.push(Object::Reference(annot_id));
     if let Ok(Object::Dictionary(page)) = doc.get_object_mut(page_id) {
-        let mut arr: Vec<Object> = match page.get(b"Annots") {
-            Ok(Object::Array(a)) => a.clone(),
-            _ => Vec::new(),
-        };
-        arr.push(Object::Reference(annot_id));
         page.set("Annots", Object::Array(arr));
     }
 }
