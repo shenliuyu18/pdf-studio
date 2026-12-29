@@ -10,6 +10,8 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initProStateBridge } from "./modules/proStateBridge.js";
 import { initTextLayer } from "./modules/textLayer.js";
+import { initBookmarksPanel } from "./modules/bookmarksPanel.js";
+import { initAnnotReview } from "./modules/annotReview.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -491,6 +493,7 @@ async function applyLoadedPdf(pdf, { reset = false } = {}) {
   await renderThumbs();
   updatePageLabel();
   updateUndoButtons();
+  try { if (UI.refreshPdfAnnots) UI.refreshPdfAnnots(); refreshBookmarks(); } catch {}
 }
 
 async function renderPagePixels(o) {
@@ -770,6 +773,7 @@ function redrawAnnots(obj) {
   if (inProgress && inProgress.page === obj.pageNumber) {
     drawAnnotation(ctx, viewport, inProgress);
   }
+  if (UI._drawAnnotSelection) UI._drawAnnotSelection(obj, ctx);
 }
 function redrawAll() {
   for (const obj of S.pageObjs) redrawAnnots(obj);
@@ -999,6 +1003,7 @@ async function refreshBytes(base64) {
   S.annots = saved;
   redrawAll();
   await syncDocState();
+  try { if (UI.refreshPdfAnnots) await UI.refreshPdfAnnots(); refreshBookmarks(); } catch {}
   if (S.searchQuery) runSearch(S.searchQuery);
 }
 
@@ -1718,6 +1723,9 @@ $("#btn-extract").onclick = doExtract;
 $("#btn-undo").onclick = undo;
 $("#btn-redo").onclick = redo;
 initProStateBridge({ S, setStatus, openConfirmModal, refreshBytes, markDirty, invoke });
+const proPanelCtx = { S, UI, invoke, $, setStatus, openModal, openConfirmModal, openDialog, saveDialog, refreshBytes, redrawAll, markDirty, scrollToPage };
+initBookmarksPanel(proPanelCtx);
+initAnnotReview(proPanelCtx);
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
   pushUndo();
@@ -1799,6 +1807,7 @@ async function exportText() {
 }
 
 function refreshComments() {
+  if (UI._renderCommentsList) { UI._renderCommentsList(); return; }
   const box = document.getElementById("comments-list");
   if (!box) return;
   box.innerHTML = "";
@@ -1824,6 +1833,7 @@ function refreshComments() {
 }
 
 function refreshBookmarks() {
+  if (UI._renderBookmarksTree) { UI._renderBookmarksTree(); return; }
   const box = document.getElementById("bookmarks-list");
   if (!box) return;
   box.innerHTML = '<div class="pempty">书签（大纲）<br>在「编辑 → 书签」按「标题@页码」批量添加</div>';
@@ -3244,7 +3254,7 @@ function renderDocInfoPanel() {
   const KW = {
     "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
     "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
-    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字",
+    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章",
     "btn-ocr": "ocr shibie", "btn-pdfa": "pdfa archive", "btn-pdfa-check": "pdfa check", "btn-optimize": "optimize compress youhua",
     "btn-compare": "compare duibi", "btn-batch": "batch piliang", "btn-sign": "sign qianshu", "btn-verify": "verify yanshu",
     "btn-redact": "redact tuomin", "btn-zoom-in": "zoom in fangda", "btn-zoom-out": "zoom out suoxiao", "btn-fit": "fit width shi kuan",
