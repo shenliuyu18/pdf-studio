@@ -61,6 +61,7 @@ export function initProStateBridge(ctx) {
         handMode: !!S._handMode,
         spreadView: !!S._spread,
         viewRotation: S._viewRot || 0,
+        measureKind: S._measureKind || null,
       };
     },
   };

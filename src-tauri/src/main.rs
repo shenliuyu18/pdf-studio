@@ -11,6 +11,7 @@
 
 mod doc_state;
 mod pdfium_engine;
+mod compare_vis;
 mod obj_edit;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -1336,6 +1337,55 @@ fn merge_files_to_pdf(paths: Vec<String>, out_path: String, add_bookmarks: bool)
     merge_files_impl(&paths, &out_path, add_bookmarks)
 }
 
+
+// ---------------------------------------------------------------- M7: Document compare & engineering measure
+
+#[tauri::command]
+fn pdf_compare_text_report(state: State<AppState>, doc_id: u64, other_path: String) -> Result<pdf_core::diff::TextCompareReport, String> {
+    let raw_a = doc_bytes(&state, doc_id)?;
+    let raw_b = std::fs::read(&other_path).map_err(|e| format!("读取对比文件失败: {e}"))?;
+    pdf_core::diff::compare_pdf_bytes_text(&raw_a, &raw_b)
+}
+
+#[tauri::command]
+fn pdf_compare_visual_page(state: State<AppState>, doc_id: u64, other_path: String, page: u32) -> Result<compare_vis::VisualPageDiff, String> {
+    let raw_a = doc_bytes(&state, doc_id)?;
+    let raw_b = std::fs::read(&other_path).map_err(|e| format!("读取对比文件失败: {e}"))?;
+    compare_vis::compute_visual_page(&raw_a, &raw_b, page)
+}
+
+#[tauri::command]
+fn pdf_compare_export_text_pdf(state: State<AppState>, doc_id: u64, other_path: String, save_path: String) -> Result<u64, String> {
+    let raw_a = doc_bytes(&state, doc_id)?;
+    let raw_b = std::fs::read(&other_path).map_err(|e| format!("读取对比文件失败: {e}"))?;
+    let rep = pdf_core::diff::compare_pdf_bytes_text(&raw_a, &raw_b)?;
+    let title_b = std::path::Path::new(&other_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "对比文档 B".into());
+    let pdf = pdf_core::diff::build_compare_report_pdf(&rep, "当前文档 A", &title_b)?;
+    let n = pdf.len() as u64;
+    std::fs::write(&save_path, pdf).map_err(estr)?;
+    Ok(n)
+}
+
+#[tauri::command]
+fn pdf_compare_export_visual_pdf(state: State<AppState>, doc_id: u64, other_path: String, save_path: String, max_pages: Option<u32>) -> Result<usize, String> {
+    let raw_a = doc_bytes(&state, doc_id)?;
+    let raw_b = std::fs::read(&other_path).map_err(|e| format!("读取对比文件失败: {e}"))?;
+    let title_b = std::path::Path::new(&other_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "对比文档 B".into());
+    let (pdf, count) = compare_vis::export_visual_diff_pdf(&raw_a, &raw_b, "当前文档 A", &title_b, max_pages.unwrap_or(50))?;
+    std::fs::write(&save_path, pdf).map_err(estr)?;
+    Ok(count)
+}
+
+#[tauri::command]
+fn pdf_measure_geometry(input: pdf_core::measure::MeasureInput) -> Result<pdf_core::measure::MeasureResult, String> {
+    pdf_core::measure::compute_measure(&input)
+}
+
+#[tauri::command]
+fn pdf_measure_calibrate(dist_pt: f64, real_value: f64, real_unit: String) -> Result<f64, String> {
+    pdf_core::measure::calibrate_scale_mm_per_pt(dist_pt, real_value, &real_unit)
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -1737,6 +1787,12 @@ fn main() {
             pdf_resize_pages,
             pdf_split_halves,
             merge_files_to_pdf,
+            pdf_compare_text_report,
+            pdf_compare_visual_page,
+            pdf_compare_export_text_pdf,
+            pdf_compare_export_visual_pdf,
+            pdf_measure_geometry,
+            pdf_measure_calibrate,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -2042,5 +2098,55 @@ mod tests {
         let off_pdf = pdf_core::save_to_bytes(&d_off).unwrap();
         let dark_off = count_dark_in_box(&off_pdf);
         assert!(dark_off < dark_on / 10, "layer OFF must hide black square from PDFium render: on={dark_on} off={dark_off}");
+    }
+
+    #[test]
+    fn m7_measure_commands_compute_and_calibrate() {
+        let r = pdf_measure_geometry(pdf_core::measure::MeasureInput {
+            kind: "length".into(), points: vec![[0.0, 0.0], [72.0, 0.0]],
+            scale_mm_per_pt: None, unit: Some("mm".into()), precision: Some(2),
+        }).unwrap();
+        assert!((r.value - 25.4).abs() < 1e-6);
+        let sc = pdf_measure_calibrate(72.0, 25.4, "mm".into()).unwrap();
+        assert!((sc - 25.4 / 72.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn m7_visual_compare_and_diff_report_pdf_on_real_pages() {
+        if pdfium_dll_path().is_none() { return; }
+        fn build_rect_pdf(rect_x: f32, text: &str) -> Vec<u8> {
+            let mut d = lopdf::Document::with_version("1.7");
+            let pages_id = d.new_object_id();
+            let rstream0 = format!("q 0 0 0 rg {:.1} 120 40 40 re f Q\n", rect_x);
+            let cid = d.add_object(lopdf::Stream::new(lopdf::dictionary! {}, rstream0.into_bytes()));
+            let pid = d.add_object(lopdf::dictionary! {
+                "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+                "MediaBox" => vec![0.into(), 0.into(), 300.into(), 400.into()],
+                "Resources" => lopdf::dictionary! {},
+                "Contents" => lopdf::Object::Reference(cid),
+            });
+            d.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+            let cat = d.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+            d.trailer.set("Root", cat);
+            let chars = pdf_core::font_embed::collect_chars(&[text]);
+            let ef = pdf_core::font_embed::embed_cjk_font(&mut d, &chars, None).unwrap();
+            pdf_core::font_embed::append_text_runs(&mut d, pid, &ef, &[pdf_core::font_embed::TextRunSpec::plain(text, 30.0, 320.0, 14.0, 0.0)]).unwrap();
+            pdf_core::save_to_bytes(&d).unwrap()
+        }
+        let pa = build_rect_pdf(30.0, "原始文档的共同句子与旧版本内容");
+        let pb = build_rect_pdf(90.0, "原始文档的共同句子与新版替换内容");
+        let vd = compare_vis::compute_visual_page(&pa, &pb, 1).unwrap();
+        assert!(vd.changed_ratio > 0.001, "pixel diff ratio non-zero: {}", vd.changed_ratio);
+        assert!(vd.diff_png.len() > 100 && vd.png_a.len() > 100);
+        let (vpdf, cnt) = compare_vis::export_visual_diff_pdf(&pa, &pb, "A.pdf", "B.pdf", 5).unwrap();
+        assert_eq!(cnt, 1);
+        let vdoc = lopdf::Document::load_mem(&vpdf).unwrap();
+        assert_eq!(vdoc.get_pages().len(), 1, "visual diff PDF has 1 page");
+
+        let trep = pdf_core::diff::compare_pdf_bytes_text(&pa, &pb).unwrap();
+        assert!(trep.hunks.iter().any(|h| h.b_text.contains("新版替换内容")), "text diff captured changed Chinese line; hunks={:?} textsA={:?} textsB={:?}", trep.hunks.iter().map(|h| (&h.kind, &h.a_text, &h.b_text)).collect::<Vec<_>>(), pdf_core::extract_text(&pdf_core::load(&pa).unwrap()), pdf_core::extract_text(&pdf_core::load(&pb).unwrap()));
+        let tpdf = pdf_core::diff::build_compare_report_pdf(&trep, "A.pdf", "B.pdf").unwrap();
+        let tdoc = lopdf::Document::load_mem(&tpdf).unwrap();
+        assert!(pdf_core::extract_text(&tdoc).join("\n").contains("差异"));
     }
 }

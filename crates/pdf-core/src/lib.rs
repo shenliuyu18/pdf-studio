@@ -26,6 +26,8 @@ pub mod ops;
 pub mod attach;
 pub mod ocg;
 pub mod pagebox;
+pub mod diff;
+pub mod measure;
 pub mod pro;
 pub mod pro_edit;
 pub mod sign;
