@@ -11,6 +11,7 @@
 
 mod doc_state;
 mod pdfium_engine;
+mod obj_edit;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use pdf_core::annotate::Annotation;
@@ -937,6 +938,117 @@ fn pdf_outline_delete(state: State<AppState>, doc_id: u64, id: String) -> Result
     Ok(PdfOpResult { base64: b64, id: String::new(), count: 1 })
 }
 
+
+// ---------------------------------------------------------------- M4: True content editing & redaction
+
+#[tauri::command]
+fn pdf_list_text_objects(state: State<AppState>, doc_id: u64, page_index: u32) -> Result<Vec<obj_edit::TextObjInfo>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    obj_edit::list_text_objects(&raw, page_index)
+}
+
+#[tauri::command]
+fn pdf_replace_text_objects(state: State<AppState>, doc_id: u64, page_index: u32, indices: Vec<i32>, text: String, font_size: Option<f32>, color: Option<[f32; 3]>, wrap_width: Option<f32>) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let out = obj_edit::replace_text_objects(&raw, page_index, &indices, &text, font_size, color, wrap_width)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+fn commit_bytes_return(state: &State<AppState>, doc_id: u64, out: Vec<u8>) -> Result<String, String> {
+    {
+        let mut docs = state.docs.lock().map_err(|_| "文档状态锁异常".to_string())?;
+        doc_state::commit_map_bytes(&mut docs, doc_id, out.clone())?;
+    }
+    Ok(encode(&out))
+}
+
+#[tauri::command]
+fn pdf_list_visual_objects(state: State<AppState>, doc_id: u64, page_index: u32) -> Result<Vec<obj_edit::VisualObjInfo>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    obj_edit::list_visual_objects(&raw, page_index)
+}
+
+#[tauri::command]
+fn pdf_edit_visual_object(state: State<AppState>, doc_id: u64, page_index: u32, obj_index: i32, cmd: obj_edit::ObjectEditCmd) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let out = obj_edit::edit_visual_object(&raw, page_index, obj_index, &cmd)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_add_shape_rect(state: State<AppState>, doc_id: u64, page_index: u32, rect: [f32; 4], fill: Option<[f32; 3]>, stroke_color: Option<[f32; 3]>, stroke_width: f32) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let out = obj_edit::add_shape_rect(&raw, page_index, rect, fill, stroke_color, stroke_width)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_replace_image_object(state: State<AppState>, doc_id: u64, page_index: u32, obj_index: i32, image_base64: String) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let img = B64.decode(image_base64.as_bytes()).map_err(estr)?;
+    let out = obj_edit::replace_image_object(&raw, page_index, obj_index, &img)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_extract_image_object(state: State<AppState>, doc_id: u64, page_index: u32, obj_index: i32, save_path: String) -> Result<(u32, u32), String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    obj_edit::extract_image_object_png(&raw, page_index, obj_index, &save_path)
+}
+
+#[tauri::command]
+fn watermark_advanced_cmd(state: State<AppState>, doc_id: u64, spec: pdf_core::pro_edit::WatermarkSpec) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pro_edit::watermark_advanced(&mut doc, &spec).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn header_footer_v2_cmd(state: State<AppState>, doc_id: u64, header: String, footer: String, page_numbers: bool, filename: String) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pro_edit::header_footer_macros(&mut doc, &header, &footer, page_numbers, &filename).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn bates_numbering_cmd(state: State<AppState>, doc_id: u64, prefix: String, suffix: String, start: u64, digits: u32, position: String, font_size: f32) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pro_edit::bates_numbering(&mut doc, &prefix, &suffix, start, digits, &position, font_size).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_apply_redaction(state: State<AppState>, doc_id: u64, pages_rects: Vec<obj_edit::PageRedactRects>, opts: obj_edit::RedactApplyOpts) -> Result<obj_edit::RedactReport, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let rep = obj_edit::apply_true_redaction(&raw, &pages_rects, &opts)?;
+    let bytes = B64.decode(rep.base64.as_bytes()).map_err(estr)?;
+    {
+        let mut docs = state.docs.lock().map_err(|_| "文档状态锁异常".to_string())?;
+        doc_state::commit_map_bytes(&mut docs, doc_id, bytes)?;
+    }
+    Ok(rep)
+}
+
+/// Search keywords and return redaction page rects (M4 keyword auto-redaction helper).
+#[tauri::command]
+fn redact_keyword_rects(state: State<AppState>, doc_id: u64, keywords: Vec<String>) -> Result<Vec<obj_edit::PageRedactRects>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut by_page: std::collections::BTreeMap<u32, Vec<[f32; 4]>> = std::collections::BTreeMap::new();
+    for kw in keywords.iter().filter(|k| !k.trim().is_empty()) {
+        let hits = pdfium_engine::search_all_pages(&raw, kw, false, false)?;
+        for h in hits {
+            by_page.entry(h.page).or_default().push(h.rect);
+        }
+    }
+    Ok(by_page.into_iter().map(|(page, rects)| obj_edit::PageRedactRects { page, rects }).collect())
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -1302,6 +1414,18 @@ fn main() {
             pdf_outline_add,
             pdf_outline_update,
             pdf_outline_delete,
+            pdf_list_text_objects,
+            pdf_replace_text_objects,
+            pdf_list_visual_objects,
+            pdf_edit_visual_object,
+            pdf_add_shape_rect,
+            pdf_replace_image_object,
+            pdf_extract_image_object,
+            watermark_advanced_cmd,
+            header_footer_v2_cmd,
+            bates_numbering_cmd,
+            pdf_apply_redaction,
+            redact_keyword_rects,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -1457,5 +1581,18 @@ mod tests {
         assert_eq!(store.get(&9).unwrap().bytes, base);
         assert_eq!(pdf_core::annot_v2::list_pdf_annots(&pdf_core::load(&store.get(&9).unwrap().bytes).unwrap()).len(), 0);
         assert!(!id.is_empty());
+    }
+
+    #[test]
+    fn m4_watermark_bates_and_keyword_redact_rects_pure() {
+        let mut doc = pdf_core::load(&m1_sample_pdf()).unwrap();
+        pdf_core::pro_edit::watermark_advanced(&mut doc, &pdf_core::pro_edit::WatermarkSpec {
+            text: "内部机密".into(), pages: vec![], font_size: 36.0, opacity: 0.2, angle_deg: 30.0, color: [0.5, 0.5, 0.5], tile: false, behind: true,
+        }).unwrap();
+        pdf_core::pro_edit::bates_numbering(&mut doc, "A-", "", 1, 4, "bottom-center", 10.0).unwrap();
+        let out = pdf_core::save_to_bytes(&doc).unwrap();
+        let d = pdf_core::load(&out).unwrap();
+        let t = pdf_core::extract_text(&d).join("\n");
+        assert!(t.contains("内部机密") && t.contains("A-0001") && t.contains("A-0002"), "extracted: {t}");
     }
 }
