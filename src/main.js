@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initProStateBridge } from "./modules/proStateBridge.js";
+import { initTextLayer } from "./modules/textLayer.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -435,6 +436,15 @@ async function openPath(path) {
     console.error(e);
   }
 }
+
+initTextLayer({
+  S,
+  UI,
+  invoke,
+  setStatus: (m) => setStatus(m),
+  redrawAll: () => redrawAll(),
+  jumpToMatch: (i) => jumpToMatch(i),
+});
 
 async function openFile() {
   const path = await openDialog({
@@ -1615,6 +1625,7 @@ async function runSearch(q) {
     redrawAll();
     return;
   }
+  if (UI._preciseSearch && await UI._preciseSearch(q)) return;
   const Util = pdfjsLib.Util;
   try {
     for (let p = 1; p <= S.numPages; p++) {
@@ -3233,7 +3244,7 @@ function renderDocInfoPanel() {
   const KW = {
     "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
     "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
-    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密",
+    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字",
     "btn-ocr": "ocr shibie", "btn-pdfa": "pdfa archive", "btn-pdfa-check": "pdfa check", "btn-optimize": "optimize compress youhua",
     "btn-compare": "compare duibi", "btn-batch": "batch piliang", "btn-sign": "sign qianshu", "btn-verify": "verify yanshu",
     "btn-redact": "redact tuomin", "btn-zoom-in": "zoom in fangda", "btn-zoom-out": "zoom out suoxiao", "btn-fit": "fit width shi kuan",
@@ -4235,6 +4246,7 @@ function renderDocInfoPanel() {
     "btn-optimize": "重压缩内容流并清理未引用对象以减小体积。",
     "btn-encrypt-save": "使用 AES-256 设置打开密码与权限密码。",
     "btn-remove-password": "解除文档的密码与权限保护，生成可自由编辑的未加密版本。",
+    "btn-select-text": "启用后在页面上直接拖选并复制 PDF 文本。",
     "btn-redact": "永久删除区域内的文字并叠加黑框遮盖。",
     "btn-pdfa": "写入 PDF/A 标识与 sRGB OutputIntent 预处理。",
     "btn-pdfa-check": "检查文档的 PDF/A 结构合规项并给出报告。",
