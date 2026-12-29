@@ -42,7 +42,7 @@ fn scan(doc: &Document, page_id: lopdf::ObjectId) -> Result<(Vec<ShapeMeta>, Con
     let mut start: Option<usize> = None;
     let mut out: Vec<ShapeMeta> = Vec::new();
 
-    let mut push = |pts: &mut Vec<(f32, f32)>, x: f32, y: f32, i: usize, start: &mut Option<usize>| {
+    let push = |pts: &mut Vec<(f32, f32)>, x: f32, y: f32, i: usize, start: &mut Option<usize>| {
         if start.is_none() {
             *start = Some(i);
         }

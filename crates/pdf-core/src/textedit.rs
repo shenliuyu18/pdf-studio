@@ -359,7 +359,7 @@ pub fn edit_text_run_reflow(doc: &mut Document, page: u32, run_index: usize, new
     let id = doc.get_pages().get(&page).copied().ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
     let fonts = collect_fonts(doc, id);
     let (runs, mut content) = parse_runs(doc, id, &fonts)?;
-    let meta = runs.get(run_index).ok_or_else(|| PdfError::msg("text run index out of range"))?.clone();
+    let meta = runs.get(run_index).ok_or_else(|| PdfError::msg("text run index out of range"))?;
     let obj = encode_with(&fonts, &meta.font, new_text);
     if let Some(op) = content.operations.get_mut(meta.op_index) {
         *op = Operation::new("Tj", vec![obj]);
@@ -488,7 +488,7 @@ pub fn reflow_edit_run(doc: &mut Document, page: u32, run_index: usize, new_text
     let id = doc.get_pages().get(&page).copied().ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
     let fonts = collect_fonts(doc, id);
     let (runs, mut content) = parse_runs(doc, id, &fonts)?;
-    let target = runs.get(run_index).ok_or_else(|| PdfError::msg("text run index out of range"))?.clone();
+    let target = runs.get(run_index).ok_or_else(|| PdfError::msg("text run index out of range"))?;
     let size = target.size.max(1.0);
     let tol = size * 0.6;
     let mut line: Vec<&RunMeta> = runs.iter().filter(|r| (r.y - target.y).abs() < tol).collect();
