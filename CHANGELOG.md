@@ -14,6 +14,7 @@
 - 手动 / tag(`v*`) 触发的构建工作流（仅上传 NSIS artifact，不创建 Release）
 
 ### Changed
+- 按 Fluent 2 官方运动曲线与时长补齐界面动效：Ribbon 激活下划线随选项卡滑动（200ms EasyEase）、功能区折叠/展开高度过渡与浮动预览下滑展开（180~220ms Decelerate）、文件后台与侧栏分轨滑入/淡入及子页快速淡切、对话框 `scale` 弹入与遮罩淡入并支持退场回缩动画、菜单/下拉/命令搜索浮层 `scale`+位移入场与加速退场、左侧导航窗格宽度平滑收起且内部不挤压、KeyTips 角标弹入与状态文字微过渡；支持 `prefers-reduced-motion` 并在「文件 → 选项」新增「界面动效」开关
 - 完善 PDF 阅读键盘交互：修正聚焦在查找框或对话框时按方向键、`+`/`-` 会误触翻页或缩放的问题；`Esc` 按层级关闭菜单、对话框、后台视图或退出批注工具；补齐「图片编辑」按钮此前缺失的 SVG 图标与页面 favicon
 - GitHub Actions 升级到 v7（checkout / setup-node / upload-artifact）
 - Dependabot 改为按组聚合、限制打开 PR 数；开启漏洞警报与自动安全修复

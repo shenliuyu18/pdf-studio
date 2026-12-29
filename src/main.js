@@ -55,8 +55,17 @@ function hexToRgb01(hex) {
 function cssColor(c, alpha) {
   return `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${alpha})`;
 }
+function motionReduced() {
+  return document.body.classList.contains("no-motion") || !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
 function setStatus(t) {
-  $("#status-text").textContent = t;
+  const el = $("#status-text");
+  el.textContent = t;
+  if (!motionReduced()) {
+    el.classList.remove("sb-fade");
+    void el.offsetWidth;
+    el.classList.add("sb-fade");
+  }
 }
 function markDirty(v) {
   S.dirty = v;
@@ -345,7 +354,7 @@ async function renderThumbs() {
 function scrollToPage(p) {
   const obj = S.pageObjs[p - 1];
   if (!obj) return;
-  obj.wrapper.scrollIntoView({ block: "start", behavior: "smooth" });
+  obj.wrapper.scrollIntoView({ block: "start", behavior: motionReduced() ? "auto" : "smooth" });
   S.currentPage = p;
   updatePageLabel();
 }
@@ -2255,11 +2264,51 @@ function renderDocInfoPanel() {
   const ctxTab = document.getElementById("ctx-tab");
   let lastMainTab = "home";
 
-  /* ---------- Ribbon display modes & peek ---------- */
+  /* ---------- Ribbon display modes & peek (exact natural-height FLIP, no max-height dead zone) ---------- */
+  const rbIsOpenVisual = () => !tabsBar.classList.contains("collapsed") || tabsBar.classList.contains("peek");
+  const rbNaturalHeight = () => {
+    const savedTf = ribbonBody.style.transition;
+    const savedMh = ribbonBody.style.maxHeight;
+    ribbonBody.style.transition = "none";
+    ribbonBody.style.maxHeight = "none";
+    const h = ribbonBody.getBoundingClientRect().height;
+    ribbonBody.style.maxHeight = savedMh;
+    void ribbonBody.offsetHeight;
+    ribbonBody.style.transition = savedTf;
+    return h;
+  };
+  let rbAnimToken = 0;
+  const rbAnimateTo = (targetH) => {
+    const token = ++rbAnimToken;
+    const startH = ribbonBody.getBoundingClientRect().height;
+    if (Math.abs(startH - targetH) < 0.5) { ribbonBody.style.maxHeight = targetH + "px"; return; }
+    ribbonBody.style.transition = "none";
+    ribbonBody.style.maxHeight = startH + "px";
+    void ribbonBody.offsetHeight;
+    ribbonBody.style.transition = "";
+    requestAnimationFrame(() => {
+      if (token === rbAnimToken) ribbonBody.style.maxHeight = targetH + "px";
+    });
+  };
+  const applyRibbonHeight = () => {
+    if (motionReduced()) {
+      rbAnimToken++;
+      ribbonBody.style.transition = "none";
+      ribbonBody.style.maxHeight = rbIsOpenVisual() ? "none" : "0px";
+      void ribbonBody.offsetHeight;
+      ribbonBody.style.transition = "";
+      return;
+    }
+    const target = rbIsOpenVisual() ? rbNaturalHeight() : 0;
+    rbAnimateTo(target);
+  };
   const setPeek = (on) => {
     if (!tabsBar.classList.contains("collapsed")) on = false;
+    const wasPeek = tabsBar.classList.contains("peek");
+    if (on) ribbonBody.style.top = tabsBar.getBoundingClientRect().bottom + "px";
     tabsBar.classList.toggle("peek", on);
-    ribbonBody.style.top = on ? tabsBar.getBoundingClientRect().bottom + "px" : "";
+    if (!on) ribbonBody.style.top = "";
+    if (wasPeek !== on || !tabsBar.classList.contains("collapsed")) applyRibbonHeight();
   };
   const applyRibbonMode = (mode, persist = true) => {
     if (!["full", "tabs", "auto"].includes(mode)) mode = "full";
@@ -2275,6 +2324,7 @@ function renderDocInfoPanel() {
       if (chk) chk.textContent = on ? "✓" : "";
     });
     document.querySelectorAll("[data-rmode-opt]").forEach((b) => b.classList.toggle("active", b.dataset.rmodeOpt === (mode === "full" ? "full" : "tabs")));
+    applyRibbonHeight();
     if (persist) { try { localStorage.setItem("pdfstudio-ribbon-mode", mode); } catch {} }
   };
   UI.showPeek = setPeek;
@@ -2652,9 +2702,13 @@ function renderDocInfoPanel() {
   };
   cmdInput.addEventListener("focus", renderCmdResults);
   cmdInput.addEventListener("input", renderCmdResults);
+  const scrollCmdSelIntoView = () => {
+    const sel = cmdBox.querySelector(".cmd-item.selected");
+    if (sel) sel.scrollIntoView({ block: "nearest", behavior: motionReduced() ? "auto" : "smooth" });
+  };
   cmdInput.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); if (!cmdBox.classList.contains("open")) renderCmdResults(); if (cmdMatches.length) cmdSel = (cmdSel + 1) % cmdMatches.length; cmdBox.querySelectorAll(".cmd-item").forEach((x, i) => x.classList.toggle("selected", i === cmdSel)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); if (cmdMatches.length) cmdSel = (cmdSel - 1 + cmdMatches.length) % cmdMatches.length; cmdBox.querySelectorAll(".cmd-item").forEach((x, i) => x.classList.toggle("selected", i === cmdSel)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); if (!cmdBox.classList.contains("open")) renderCmdResults(); if (cmdMatches.length) cmdSel = (cmdSel + 1) % cmdMatches.length; cmdBox.querySelectorAll(".cmd-item").forEach((x, i) => x.classList.toggle("selected", i === cmdSel)); scrollCmdSelIntoView(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); if (cmdMatches.length) cmdSel = (cmdSel - 1 + cmdMatches.length) % cmdMatches.length; cmdBox.querySelectorAll(".cmd-item").forEach((x, i) => x.classList.toggle("selected", i === cmdSel)); scrollCmdSelIntoView(); }
     else if (e.key === "Enter") { e.preventDefault(); executeCmd(cmdSel); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCmdPalette(); cmdInput.blur(); }
   });
@@ -2769,6 +2823,55 @@ function renderDocInfoPanel() {
       if (getSavedOfficeTheme() === "system") applyOfficeTheme("system");
     });
   }
+
+  // Motion preference toggle (respects OS prefers-reduced-motion via CSS + motionReduced())
+  const motionBtn = document.getElementById("opt-toggle-motion");
+  const syncMotionBtn = () => { motionBtn.textContent = document.body.classList.contains("no-motion") ? "已关闭" : "已开启"; };
+  try { if (localStorage.getItem("pdfstudio-motion-disabled") === "1") document.body.classList.add("no-motion"); } catch {}
+  syncMotionBtn();
+  motionBtn.onclick = () => {
+    const off = document.body.classList.toggle("no-motion");
+    try { localStorage.setItem("pdfstudio-motion-disabled", off ? "1" : "0"); } catch {}
+    syncMotionBtn();
+    setStatus(off ? "界面动效已关闭" : "界面动效已开启");
+  };
+
+  // Keep sliding tab underline aligned when context tab or layout changes geometry
+  const syncTabIndicator = () => {
+    const ind = document.getElementById("rtab-indicator");
+    const act = document.querySelector(".rtab.active");
+    if (!ind || !act) return;
+    const br = tabsBar.getBoundingClientRect();
+    const r = act.getBoundingClientRect();
+    ind.style.left = (r.left - br.left) + "px";
+    ind.style.width = r.width + "px";
+  };
+  const indObs = new ResizeObserver(() => requestAnimationFrame(syncTabIndicator));
+  indObs.observe(tabsBar);
+  // Smoothly adapt ribbon max-height when active panel changes height or window resizes
+  let lastPanelName = document.querySelector(".rpanel.active")?.dataset.panel || "home";
+  const panelWatch = new MutationObserver(() => {
+    const cur = document.querySelector(".rpanel.active")?.dataset.panel || "home";
+    if (cur !== lastPanelName) { lastPanelName = cur; if (rbIsOpenVisual()) applyRibbonHeight(); }
+  });
+  panelWatch.observe(ribbonBody, { attributes: true, attributeFilter: ["class"], subtree: true });
+  let resizeT = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => {
+      if (rbIsOpenVisual() && !motionReduced()) {
+        const saved = ribbonBody.style.transition;
+        ribbonBody.style.transition = "none";
+        ribbonBody.style.maxHeight = "none";
+        void ribbonBody.offsetHeight;
+        ribbonBody.style.maxHeight = rbNaturalHeight() + "px";
+        void ribbonBody.offsetHeight;
+        ribbonBody.style.transition = saved;
+      }
+    }, 80);
+  });
+  const tabMutObs = new MutationObserver(() => requestAnimationFrame(syncTabIndicator));
+  tabMutObs.observe(tabsBar, { attributes: true, attributeFilter: ["style", "class"], subtree: true });
 
   renderRecents();
   renderDocInfoPanel();
