@@ -87,6 +87,11 @@
         <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/><path d="M3 8.5h18"/></symbol>
         <symbol id="i-max" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="1.2"/></symbol>
         <symbol id="i-restore" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="1.2"/><path d="M16 8V5H5v11h3"/></symbol>
+        <symbol id="i-dlg" viewBox="0 0 24 24"><path d="M5 11v8h8"/><path d="M5 19 19 5"/><path d="M12 5h7v7"/></symbol>
+        <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 3.5 3.5V14H6.5v-1.5L10 9z"/><path d="M12 14v7"/></symbol>
+        <symbol id="i-share" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></symbol>
+        <symbol id="i-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5"/></symbol>
+        <symbol id="i-read" viewBox="0 0 24 24"><path d="M12 6c-2.5-1.5-5.5-2-8-1.5v13c2.5-.5 5.5 0 8 1.5 2.5-1.5 5.5-2 8-1.5v-13c-2.5-.5-5.5 0-8 1.5z"/><path d="M12 6v13"/></symbol>
       </defs>
     </svg>
 
@@ -113,7 +118,7 @@
         <div class="tb-center">
           <div class="tb-office-search">
             <svg class="ic search-ic"><use href="#i-search"/></svg>
-            <input id="cmd-search" type="text" placeholder="搜索功能、命令，或输入关键词查找… (Alt+Q)" autocomplete="off" aria-label="搜索命令或文档内容" />
+            <input id="cmd-search" type="text" placeholder="搜索" autocomplete="off" aria-label="搜索功能、命令或文档内容（Alt+Q）" title="搜索功能和命令 (Alt+Q)" />
             <kbd class="search-kbd">Alt+Q</kbd>
           </div>
           <div id="cmd-results" class="cmd-results" role="listbox"></div>
@@ -161,11 +166,26 @@
         <button class="rtab" data-tab="view" data-ktip="V">视图</button>
         <div id="rtab-indicator"></div>
         <div class="ribbon-spacer"></div>
+        <div class="rtab-right-actions">
+          <button id="btn-tab-comments" class="rtab-tool-btn" title="查看批注列表"><svg class="ic"><use href="#i-comment"/></svg><span>批注</span></button>
+          <button id="btn-tab-export" class="rtab-share-btn" title="导出与分享文档" aria-expanded="false"><svg class="ic"><use href="#i-share"/></svg><span>导出</span><svg class="ic exp-caret"><use href="#i-chevron"/></svg></button>
+        </div>
         <button id="ribbon-toggle" class="ribbon-collapse" title="折叠/展开功能区 (Ctrl+F1)" aria-expanded="true"><svg class="ic"><use href="#i-chevron"/></svg></button>
       </nav>
 
+      <div id="tab-export-menu" class="fluent-dropdown" role="menu">
+        <div class="menu-caption">导出 PDF</div>
+        <button id="tb-exp-text" role="menuitem"><svg class="ic"><use href="#i-text"/></svg><span>导出文本 (.txt)…</span></button>
+        <button id="tb-exp-pages" role="menuitem"><svg class="ic"><use href="#i-export"/></svg><span>提取页面为新 PDF…</span></button>
+        <div class="sep"></div>
+        <div class="menu-caption">转换与归档</div>
+        <button id="tb-exp-pdfa" role="menuitem"><svg class="ic"><use href="#i-shield"/></svg><span>PDF/A 归档预处理</span></button>
+        <button id="tb-exp-more" role="menuitem"><svg class="ic"><use href="#i-ribbon"/></svg><span>打开「导出」后台页…</span></button>
+      </div>
+
       <!-- ================= Ribbon body ================= -->
       <div id="ribbon-body">
+        <button id="btn-ribbon-pin" class="ribbon-pin-btn" title="将功能区固定到顶部 (Ctrl+F1)"><svg class="ic"><use href="#i-pin"/></svg><span>固定功能区</span></button>
         <!-- 主页 -->
         <section class="rpanel active" data-panel="home">
           <div class="rgroup">
@@ -506,11 +526,14 @@
       <!-- ================= Workspace ================= -->
       <div id="workspace">
         <aside id="leftpanel">
+          <div class="phead">
+            <span class="phead-title">导航</span>
+            <button id="btn-hide-panel" class="pane-close" title="关闭导航窗格"><svg class="ic"><use href="#i-close"/></svg></button>
+          </div>
           <div class="pnavs">
-            <button class="pnav active" data-panel="thumbs">缩略图</button>
+            <button class="pnav active" data-panel="thumbs">页面</button>
             <button class="pnav" data-panel="bookmarks">书签</button>
             <button class="pnav" data-panel="comments">批注</button>
-            <button id="btn-hide-panel" class="pane-close" title="关闭导航窗格"><svg class="ic"><use href="#i-close"/></svg></button>
           </div>
           <div class="pbody">
             <div id="thumbs"></div>
@@ -540,8 +563,8 @@
       <!-- ================= Status bar ================= -->
       <footer id="statusbar">
         <div class="sb-left">
+          <span id="sb-page-group" class="sb-group"><span id="page-label" title="当前页 / 总页数（点击跳转页码）" role="button" tabindex="0">-</span><span class="sb-sep"></span></span>
           <span id="status-text">就绪</span>
-          <span id="sb-page-group" class="sb-group"><span class="sb-sep"></span><span id="page-label" title="当前页 / 总页数（点击跳转页码）" role="button" tabindex="0">-</span></span>
         </div>
         <div class="sb-right">
           <button id="sb-engine" class="sb-engine" title="当前渲染引擎（点击切换 PDFium / pdf.js）">pdf.js</button>
@@ -562,56 +585,161 @@
 
     <!-- ================= Backstage (文件) — Office 2024 ================= -->
     <div id="backstage">
+      <div class="bs-topbar-blue">
+        <div class="bs-topbar-id">
+          <svg class="ic"><use href="#i-filepdf"/></svg>
+          <span id="bs-doc-title">PDF Studio</span>
+        </div>
+        <div class="bs-topbar-right">
+          <div class="bs-win-controls">
+            <button class="win-btn" data-win-proxy="win-min" title="最小化" aria-label="最小化"><svg class="ic"><use href="#i-minus"/></svg></button>
+            <button class="win-btn" data-win-proxy="win-max" title="最大化" aria-label="最大化"><svg class="ic"><use href="#i-max"/></svg></button>
+            <button class="win-btn win-close" data-win-proxy="win-close" title="关闭" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+      </div>
       <div class="bs-inner">
         <aside class="bs-menu">
-          <div class="bs-topbar">
+          <div class="bs-back-row">
             <button id="fb-close" class="bs-back-btn" title="返回文档 (Esc)"><svg class="ic"><use href="#i-back"/></svg></button>
-            <div class="bs-brand">文件</div>
           </div>
           <div class="bs-nav">
-            <button class="bs-nav-item active" data-bspage="home"><svg class="ic"><use href="#i-home"/></svg><span>开始</span></button>
-            <button class="bs-nav-item" data-bspage="info"><svg class="ic"><use href="#i-info"/></svg><span>信息</span></button>
-            <button id="fb-open" class="bs-action"><svg class="ic"><use href="#i-open"/></svg><span>打开</span><kbd>Ctrl+O</kbd></button>
-            <button id="fb-save" class="bs-action"><svg class="ic"><use href="#i-save"/></svg><span>保存</span><kbd>Ctrl+S</kbd></button>
-            <button id="fb-saveas" class="bs-nav-item" data-bspage="saveas"><svg class="ic"><use href="#i-saveas"/></svg><span>另存为</span><kbd>Ctrl+Shift+S</kbd></button>
+            <button class="bs-nav-item has-ic active" data-bspage="home"><svg class="ic"><use href="#i-home"/></svg><span>开始</span></button>
+            <button class="bs-nav-item has-ic" data-bspage="new"><svg class="ic"><use href="#i-blank"/></svg><span>新建</span></button>
+            <button id="fb-open" class="bs-nav-item has-ic" data-bspage="open"><svg class="ic"><use href="#i-open"/></svg><span>打开</span><kbd>Ctrl+O</kbd></button>
             <div class="bs-sep"></div>
-            <button id="fb-print" class="bs-nav-item" data-bspage="print"><svg class="ic"><use href="#i-print"/></svg><span>打印</span><kbd>Ctrl+P</kbd></button>
-            <button class="bs-nav-item" data-bspage="export"><svg class="ic"><use href="#i-export"/></svg><span>导出与转换</span></button>
-            <div class="bs-sep"></div>
-            <button class="bs-nav-item" data-bspage="options"><svg class="ic"><use href="#i-settings"/></svg><span>选项</span></button>
-          </div>
-          <div class="bs-theme-foot">
-            <div class="bs-theme-label">Office 主题</div>
-            <div class="bs-theme-chips">
-              <button data-theme-chip="colorful" title="彩色（浅色）"><span class="tc-dot tc-light"></span>彩色</button>
-              <button data-theme-chip="dark" title="深灰色"><span class="tc-dot tc-dark"></span>深灰</button>
-              <button data-theme-chip="black" title="黑色"><span class="tc-dot tc-black"></span>黑色</button>
+            <button class="bs-nav-item bs-txt" data-bspage="info"><span>信息</span></button>
+            <button id="fb-save" class="bs-action bs-txt"><span>保存</span><kbd>Ctrl+S</kbd></button>
+            <button id="fb-saveas" class="bs-nav-item bs-txt" data-bspage="saveas"><span>另存为</span><kbd>Ctrl+Shift+S</kbd></button>
+            <button id="fb-print" class="bs-nav-item bs-txt" data-bspage="print"><span>打印</span><kbd>Ctrl+P</kbd></button>
+            <button class="bs-nav-item bs-txt" data-bspage="export"><span>导出</span></button>
+            <button id="fb-close-doc" class="bs-action bs-txt"><span>关闭</span></button>
+            <div class="bs-nav-bottom">
+              <div class="bs-sep"></div>
+              <button class="bs-nav-item bs-txt" data-bspage="account"><span>帐户</span></button>
+              <button class="bs-nav-item bs-txt" data-bspage="options"><span>选项</span></button>
             </div>
           </div>
         </aside>
 
         <div class="bs-content">
-          <!-- 开始 -->
+          <!-- 开始（对齐本机 Office：问候 + 新建磁贴行 + 最近/已固定列表） -->
           <section class="bs-page active" data-bspage="home">
-            <h1>开始</h1>
-            <p class="bs-sub">欢迎回到 PDF Studio — 打开文档开始阅读、批注或编辑</p>
-            <div class="bs-cols">
-              <div class="bs-col-wide">
+            <h1 id="bs-greeting">开始</h1>
+            <div class="bs-new-block">
+              <div class="bs-sec-toggle"><svg class="ic"><use href="#i-chevron"/></svg><span>新建与快速操作</span></div>
+              <div class="bs-template-row">
+                <button class="bs-tpl-card" data-proxy="#btn-open">
+                  <span class="bs-tpl-thumb"><svg class="ic tpl-ic"><use href="#i-open"/></svg><span class="tpl-tag">本地文件</span></span>
+                  <span class="bs-tpl-name">打开 PDF</span>
+                </button>
+                <button class="bs-tpl-card" data-proxy="#btn-merge">
+                  <span class="bs-tpl-thumb"><svg class="ic tpl-ic"><use href="#i-merge"/></svg><span class="tpl-tag">多个文件</span></span>
+                  <span class="bs-tpl-name">合并 PDF</span>
+                </button>
+                <button class="bs-tpl-card" data-proxy="#btn-batch">
+                  <span class="bs-tpl-thumb"><svg class="ic tpl-ic"><use href="#i-multi"/></svg><span class="tpl-tag">批处理</span></span>
+                  <span class="bs-tpl-name">批量处理</span>
+                </button>
+                <button class="bs-tpl-card" data-proxy="#btn-compare">
+                  <span class="bs-tpl-thumb"><svg class="ic tpl-ic"><use href="#i-compare"/></svg><span class="tpl-tag">差异分析</span></span>
+                  <span class="bs-tpl-name">文档对比</span>
+                </button>
+                <button class="bs-tpl-card" data-proxy="#btn-ocr">
+                  <span class="bs-tpl-thumb"><svg class="ic tpl-ic"><use href="#i-scan"/></svg><span class="tpl-tag">文字识别</span></span>
+                  <span class="bs-tpl-name">OCR 识别</span>
+                </button>
+              </div>
+            </div>
+            <div class="bs-recent-block">
+              <div class="bs-recent-tabs">
+                <button id="bs-tab-recent" class="bs-rtab active" data-rtab="recent">最近</button>
+                <button id="bs-tab-pinned" class="bs-rtab" data-rtab="pinned">已固定</button>
+                <span class="bs-rtab-spacer"></span>
+                <button id="bs-open-cta" class="office-secondary-btn"><svg class="ic"><use href="#i-folder"/></svg><span>浏览此电脑</span></button>
+              </div>
+              <div class="bs-list-head">
+                <svg class="ic"><use href="#i-list"/></svg><span>名称</span><span class="bs-list-head-date">上次打开</span>
+              </div>
+              <div id="bs-recent-list" class="recent-list"></div>
+            </div>
+          </section>
+
+          <!-- 打开 -->
+          <section class="bs-page" data-bspage="open">
+            <h1>打开</h1>
+            <p class="bs-sub">从最近使用的文档打开，或浏览此电脑上的 PDF 文件</p>
+            <div class="bs-open-cards">
+              <button class="bs-open-tile" data-proxy="#btn-open">
+                <svg class="ic"><use href="#i-folder"/></svg>
+                <div><strong>浏览此电脑</strong><small>打开本地磁盘中的 PDF 文档</small></div>
+              </button>
+            </div>
+            <h2 class="bs-sec-h2">最近使用</h2>
+            <div class="bs-list-head">
+              <svg class="ic"><use href="#i-list"/></svg><span>名称</span><span class="bs-list-head-date">上次打开</span>
+            </div>
+            <div id="bs-open-recent-list" class="recent-list"></div>
+          </section>
+
+          <!-- 新建 -->
+          <section class="bs-page" data-bspage="new">
+            <h1>新建</h1>
+            <p class="bs-sub">快速组织、合并或批量生成 PDF 文档</p>
+            <div class="bs-export-grid">
+              <div class="bs-card export-card">
+                <div class="export-ic"><svg class="ic"><use href="#i-open"/></svg></div>
+                <h2>从本地文件开始</h2>
+                <p class="bs-card-desc">打开一份已有 PDF 进行阅读、批注或编辑，编辑后可随时另存。</p>
+                <button class="office-primary-btn" data-proxy="#btn-open">选择 PDF 文件…</button>
+              </div>
+              <div class="bs-card export-card">
+                <div class="export-ic"><svg class="ic"><use href="#i-merge"/></svg></div>
+                <h2>合并生成 PDF</h2>
+                <p class="bs-card-desc">将多份 PDF 按顺序合并为一份新文档。</p>
+                <button class="office-secondary-btn" data-proxy="#btn-merge">选择要合并的文件…</button>
+              </div>
+              <div class="bs-card export-card">
+                <div class="export-ic"><svg class="ic"><use href="#i-multi"/></svg></div>
+                <h2>批量生成</h2>
+                <p class="bs-card-desc">对多份 PDF 批量执行优化、水印、旋转或加密并输出新文件。</p>
+                <button class="office-secondary-btn" data-proxy="#btn-batch">批量处理…</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 帐户 -->
+          <section class="bs-page" data-bspage="account">
+            <h1>帐户</h1>
+            <p class="bs-sub">产品信息、许可与 Office 外观主题</p>
+            <div class="bs-account-grid">
+              <div>
+                <h2 class="bs-sec-h2">产品信息</h2>
+                <div class="bs-card bs-product-card">
+                  <div class="bs-product-logo">PDF Studio</div>
+                  <div class="bs-product-edition">轻量级 PDF 阅读与编辑工作台</div>
+                  <div class="bs-product-meta">版本 0.1.0 · Tauri v2 · Rust pdf-core · PDFium + pdf.js 双引擎</div>
+                  <div class="bs-product-badges"><span>本地运行</span><span>MIT License</span><span>AES-256</span></div>
+                </div>
+                <h2 class="bs-sec-h2" style="margin-top:22px">关于与反馈</h2>
                 <div class="bs-card">
-                  <div class="bs-card-head">
-                    <h2>最近使用</h2>
-                    <button id="bs-open-cta" class="office-secondary-btn"><svg class="ic"><use href="#i-open"/></svg><span>浏览此电脑</span></button>
+                  <p class="bs-card-desc">所有文件处理均在本地完成，不上传文档内容。键盘快捷键与命令搜索（Alt+Q）可在「选项」中查看。</p>
+                  <div class="bs-inline-actions">
+                    <button id="bs-acc-options" class="office-secondary-btn">打开选项</button>
                   </div>
-                  <div id="bs-recent-list" class="recent-list"></div>
                 </div>
               </div>
-              <div class="bs-col-side">
-                <div class="bs-section-title">快速操作</div>
-                <div class="bs-action-cards">
-                  <button class="bs-action-card" data-proxy="#btn-open"><svg class="ic"><use href="#i-open"/></svg><div><strong>打开 PDF</strong><small>从本地磁盘选择文件</small></div></button>
-                  <button class="bs-action-card" data-proxy="#btn-merge"><svg class="ic"><use href="#i-merge"/></svg><div><strong>合并 PDF</strong><small>将多个文件合并为一个</small></div></button>
-                  <button class="bs-action-card" data-proxy="#btn-batch"><svg class="ic"><use href="#i-multi"/></svg><div><strong>批量处理</strong><small>批量优化、水印、旋转、加密</small></div></button>
-                  <button class="bs-action-card" data-proxy="#btn-compare"><svg class="ic"><use href="#i-compare"/></svg><div><strong>文档对比</strong><small>逐页比较两份 PDF 差异</small></div></button>
+              <div class="bs-card bs-theme-card">
+                <h2>Office 主题</h2>
+                <p class="bs-card-desc">与本机 Office 一致的彩色外观（#185abd 标题栏 + 浅灰选项卡栏），也可选择深灰色、黑色或跟随系统。</p>
+                <div class="bs-theme-chips">
+                  <button data-theme-chip="colorful" title="彩色"><span class="tc-dot tc-light"></span>彩色</button>
+                  <button data-theme-chip="dark" title="深灰色"><span class="tc-dot tc-dark"></span>深灰</button>
+                  <button data-theme-chip="black" title="黑色"><span class="tc-dot tc-black"></span>黑色</button>
+                </div>
+                <div class="bs-theme-links">
+                  <button class="office-secondary-btn" data-theme-opt="system">使用系统设置</button>
+                  <button class="office-secondary-btn" data-theme-opt="white">白色主题</button>
                 </div>
               </div>
             </div>
@@ -722,7 +850,7 @@
 
           <!-- 导出与转换 -->
           <section class="bs-page" data-bspage="export">
-            <h1>导出与转换</h1>
+            <h1>导出</h1>
             <p class="bs-sub">将文档导出为文本、按范围拆分或识别图片中的文字</p>
             <div class="bs-export-grid">
               <div class="bs-card export-card">
@@ -761,7 +889,8 @@
               <p class="bs-card-desc">Office 2024 默认外观基于 Fluent Design，支持浅色、深灰、纯黑及跟随系统。</p>
               <div class="theme-options">
                 <button class="theme-opt" data-theme-opt="system"><svg class="ic"><use href="#i-monitor"/></svg><strong>使用系统设置</strong><small>自动匹配 Windows 主题</small></button>
-                <button class="theme-opt active" data-theme-opt="colorful"><span class="theme-preview pv-light"></span><strong>彩色</strong><small>浅色 Fluent 默认外观</small></button>
+                <button class="theme-opt active" data-theme-opt="colorful"><span class="theme-preview pv-light"></span><strong>彩色</strong><small>本机 Office 蓝色标题栏</small></button>
+                <button class="theme-opt" data-theme-opt="white"><span class="theme-preview pv-white"></span><strong>白色</strong><small>纯白标题栏与功能区</small></button>
                 <button class="theme-opt" data-theme-opt="dark"><span class="theme-preview pv-gray"></span><strong>深灰色</strong><small>柔和深灰功能区</small></button>
                 <button class="theme-opt" data-theme-opt="black"><span class="theme-preview pv-black"></span><strong>黑色</strong><small>高对比暗色外观</small></button>
               </div>
