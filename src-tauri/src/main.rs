@@ -12,6 +12,7 @@
 mod doc_state;
 mod pdfium_engine;
 mod compare_vis;
+mod ocr_runtime;
 mod obj_edit;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -479,6 +480,45 @@ fn ocr_page(state: State<AppState>, doc_id: u64, page: u32, png_base64: String, 
     use std::process::Command;
     static OCR_SEQ: AtomicU64 = AtomicU64::new(0);
     let png = B64.decode(png_base64.as_bytes()).map_err(estr)?;
+    // M8: Prefer self-contained bundled Tesseract with codec-free PGM grayscale input (zero external deps).
+    if let Some(bdir) = ocr_runtime::bundled_ocr_dir() {
+        if let Ok(bmp_bytes) = ocr_runtime::image_bytes_to_bmp(&png, 200) {
+            let (pt_w, pt_h) = {
+                let docs = state.docs.lock().unwrap();
+                let bytes = doc_state::map_bytes(&docs, doc_id)?;
+                let d = pdf_core::load(&bytes).map_err(estr)?;
+                let info = pdf_core::info(&d);
+                info.page_sizes.get((page - 1) as usize).copied().unwrap_or((612.0, 792.0))
+            };
+            let stem0 = format!("pdfstudio_bocr_{}_{}", std::process::id(), OCR_SEQ.fetch_add(1, Ordering::Relaxed));
+            let bmp_path = std::env::temp_dir().join(format!("{stem0}.bmp"));
+            let cfg_path = std::env::temp_dir().join(format!("{stem0}.cfg"));
+            let out_path = std::env::temp_dir().join(format!("{stem0}.out"));
+            if std::fs::write(&bmp_path, &bmp_bytes).is_ok() && std::fs::write(&cfg_path, "tessedit_create_tsv 1\n").is_ok() {
+                let mut cmd = std::process::Command::new(bdir.join("tesseract.exe"));
+                cmd.arg(&bmp_path).arg("stdout").arg("--tessdata-dir").arg(bdir.join("tessdata"))
+                    .arg("--oem").arg("1").arg("-l").arg("chi_sim+eng").arg(&cfg_path)
+                    .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).stdin(std::process::Stdio::null());
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
+                }
+                if let Ok(out) = cmd.output() {
+                    if out.status.success() {
+                        let tsv = String::from_utf8_lossy(&out.stdout);
+                        let words = ocr_runtime::parse_tesseract_tsv_words(&tsv, pt_w, pt_h, img_w, img_h, 20.0);
+                        let _ = std::fs::remove_file(&bmp_path);
+                        let _ = std::fs::remove_file(&cfg_path);
+                        return mutate(&state, doc_id, move |d| pdf_core::pro::add_ocr_text_layer(d, page, &words).map(|_| ()));
+                    }
+                }
+                let _ = std::fs::remove_file(&bmp_path);
+                let _ = std::fs::remove_file(&cfg_path);
+                let _ = std::fs::remove_file(&out_path);
+            }
+        }
+    }
     let seq = OCR_SEQ.fetch_add(1, Ordering::Relaxed);
     let stem = format!("pdfstudio_ocr_{}_{}", std::process::id(), seq);
     let img_path = std::env::temp_dir().join(format!("{stem}.png"));
@@ -492,6 +532,11 @@ fn ocr_page(state: State<AppState>, doc_id: u64, page: u32, png_base64: String, 
     let chinese_td = find_chinese_tessdata_in(&candidate_tessdata_dirs());
     let mk = |lang: &str, td: Option<&Path>| {
         let mut c = Command::new("tesseract");
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x08000000);
+        }
         c.arg(&img_path).arg("stdout");
         if let Some(d) = td {
             c.arg("--tessdata-dir").arg(d);
@@ -1386,6 +1431,98 @@ fn pdf_measure_calibrate(dist_pt: f64, real_value: f64, real_unit: String) -> Re
     pdf_core::measure::calibrate_scale_mm_per_pt(dist_pt, real_value, &real_unit)
 }
 
+
+// ---------------------------------------------------------------- M8: Bundled OCR jobs, advanced optimization, PDF/A & preflight
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptimizeV2Result {
+    base64: String,
+    original_bytes: usize,
+    optimized_bytes: usize,
+    saved_bytes: i64,
+    saved_percent: f64,
+    total_images: usize,
+    processed_images: usize,
+    downsampled_images: usize,
+}
+
+#[tauri::command]
+fn optimize_advanced(state: State<AppState>, doc_id: u64, opts: pdf_core::opt_v2::OptimizeV2Options) -> Result<OptimizeV2Result, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let original_bytes = raw.len();
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let stats = pdf_core::opt_v2::optimize_images_v2(&mut doc, &opts).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let optimized_bytes = out.len();
+    let saved_bytes = original_bytes as i64 - optimized_bytes as i64;
+    let saved_percent = if original_bytes > 0 { ((saved_bytes as f64 / original_bytes as f64) * 10000.0).round() / 100.0 } else { 0.0 };
+    let base64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(OptimizeV2Result {
+        base64, original_bytes, optimized_bytes, saved_bytes, saved_percent,
+        total_images: stats.total_images, processed_images: stats.processed_images, downsampled_images: stats.downsampled_images,
+    })
+}
+
+#[tauri::command]
+fn pdf_preflight(state: State<AppState>, doc_id: u64) -> Result<pdf_core::preflight::PreflightReport, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::preflight::run_preflight(&doc))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreflightFixResult {
+    base64: String,
+    applied: Vec<String>,
+}
+
+#[tauri::command]
+fn pdf_preflight_fix(state: State<AppState>, doc_id: u64, fixes: Vec<String>) -> Result<PreflightFixResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let title = format!("文档-{doc_id}");
+    let applied = pdf_core::preflight::apply_preflight_fixes(&mut doc, &title, &fixes).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let base64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(PreflightFixResult { base64, applied })
+}
+
+#[tauri::command]
+fn pdf_preflight_export_pdf(state: State<AppState>, doc_id: u64, save_path: String) -> Result<u64, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let rep = pdf_core::preflight::run_preflight(&doc);
+    let pdf = pdf_core::preflight::build_preflight_report_pdf(&rep, &format!("工作文档-{doc_id}")).map_err(estr)?;
+    let n = pdf.len() as u64;
+    std::fs::write(&save_path, pdf).map_err(estr)?;
+    Ok(n)
+}
+
+#[tauri::command]
+fn ocr_start_job(state: State<AppState>, doc_id: u64, lang: Option<String>, dpi: Option<u32>, pages: Option<Vec<u32>>, skip_text: Option<bool>) -> Result<u64, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let pc = doc.get_pages().len() as u32;
+    ocr_runtime::start_document_ocr_job(doc_id, raw, pc, pages, skip_text.unwrap_or(false), lang.unwrap_or_else(|| "chi_sim+eng".into()), dpi.unwrap_or(220))
+}
+
+#[tauri::command]
+fn ocr_job_status(job_id: u64) -> Result<ocr_runtime::OcrJobStatus, String> {
+    ocr_runtime::ocr_job_status(job_id)
+}
+
+#[tauri::command]
+fn ocr_cancel_job(job_id: u64) -> Result<(), String> {
+    ocr_runtime::ocr_cancel_job(job_id)
+}
+
+#[tauri::command]
+fn ocr_job_apply(state: State<AppState>, job_id: u64, doc_id: u64) -> Result<String, String> {
+    ocr_runtime::take_and_apply_job_bytes(job_id, doc_id, |bytes| commit_bytes_return(&state, doc_id, bytes))
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -1793,6 +1930,14 @@ fn main() {
             pdf_compare_export_visual_pdf,
             pdf_measure_geometry,
             pdf_measure_calibrate,
+            optimize_advanced,
+            pdf_preflight,
+            pdf_preflight_fix,
+            pdf_preflight_export_pdf,
+            ocr_start_job,
+            ocr_job_status,
+            ocr_cancel_job,
+            ocr_job_apply,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -2148,5 +2293,95 @@ mod tests {
         let tpdf = pdf_core::diff::build_compare_report_pdf(&trep, "A.pdf", "B.pdf").unwrap();
         let tdoc = lopdf::Document::load_mem(&tpdf).unwrap();
         assert!(pdf_core::extract_text(&tdoc).join("\n").contains("差异"));
+    }
+
+    #[test]
+    fn m8_pdfa_preflight_and_advanced_optimize_pure_integration() {
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let w = 200u32; let h = 100u32;
+        let mut pix = Vec::with_capacity((w*h*3) as usize);
+        for y in 0..h { for x in 0..w { pix.push((x % 255) as u8); pix.push((y*2 % 255) as u8); pix.push(60u8); } }
+        let mut ist = lopdf::Stream::new(lopdf::dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64, "Height" => h as i64,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8i64,
+        }, pix);
+        ist.compress().unwrap();
+        let iid = doc.add_object(lopdf::Object::Stream(ist));
+        let font_id = doc.add_object(lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, b"q 200 0 0 100 20 600 cm /Im1 Do Q".to_vec()));
+        let pid = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => lopdf::dictionary! { "XObject" => lopdf::dictionary! { "Im1" => lopdf::Object::Reference(iid) }, "Font" => lopdf::dictionary! { "F1" => lopdf::Object::Reference(font_id) } },
+            "Contents" => lopdf::Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+        let js = doc.add_object(lopdf::dictionary! { "S" => "JavaScript", "JS" => lopdf::Object::string_literal("app.alert(1)") });
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id, "OpenAction" => lopdf::Object::Reference(js) });
+        doc.trailer.set("Root", cat);
+
+        let pf0 = pdf_core::preflight::run_preflight(&doc);
+        assert!(pf0.warning_count >= 3 && !pf0.is_certified);
+        pdf_core::preflight::apply_preflight_fixes(&mut doc, "集成测试", &["pdfa".into(), "js".into()]).unwrap();
+        let pf1 = pdf_core::preflight::run_preflight(&doc);
+        assert!(pf1.items.iter().any(|i| i.id == "js" && i.severity == "pass"));
+        let pr = pdf_core::pro::pdfa_check(&doc);
+        assert!(pr.ok && pr.icc_stream_ok && pr.conformance.as_deref() == Some("B") && !pr.is_certified, "pdfa_check after rule conversion ok");
+        assert!(pr.unembedded_font_count >= 1, "honestly reports unembedded Helvetica");
+
+        let ost = pdf_core::opt_v2::optimize_images_v2(&mut doc, &pdf_core::opt_v2::OptimizeV2Options {
+            max_dim_px: Some(120), jpeg_quality: Some(72), grayscale: false,
+            clean_metadata: false, clean_javascript: true, compress_streams: true,
+        }).unwrap();
+        assert_eq!(ost.processed_images, 1);
+        assert_eq!(ost.downsampled_images, 1);
+        let bytes = pdf_core::save_to_bytes(&doc).unwrap();
+        assert!(pdf_core::load(&bytes).is_ok());
+    }
+
+    #[test]
+    fn m8_background_ocr_job_completes_and_applies_cjk_text_layer() {
+        if ocr_runtime::bundled_ocr_dir().is_none() { return; }
+        let src_lines = [
+            "年度报告与财务报表附注说明",
+            "营业收入达到 1250000 元且保持稳定增长趋势。",
+            "合并范围包含各主要控股子公司与分支机构。",
+        ];
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let ef = pdf_core::font_embed::embed_cjk_font(&mut doc, &pdf_core::font_embed::collect_chars(&src_lines), None).unwrap();
+        let cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, Vec::new()));
+        let pid = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => lopdf::dictionary! {}, "Contents" => lopdf::Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        let runs: Vec<_> = src_lines.iter().enumerate().map(|(i, l)| pdf_core::font_embed::TextRunSpec::plain(l, 56.0, 750.0 - (i as f32) * 38.0, 14.0, 0.0)).collect();
+        pdf_core::font_embed::append_text_runs(&mut doc, pid, &ef, &runs).unwrap();
+        let text_pdf = pdf_core::save_to_bytes(&doc).unwrap();
+        let job_id = ocr_runtime::start_document_ocr_job(9999, text_pdf, 1, None, false, "chi_sim+eng".into(), 220).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        loop {
+            let st = ocr_runtime::ocr_job_status(job_id).unwrap();
+            if st.state != "running" {
+                assert_eq!(st.state, "done", "job state {:?} error {}", st.state, st.error);
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "OCR background job timed out");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let out_b64 = ocr_runtime::take_and_apply_job_bytes(job_id, 9999, |bytes| {
+            let d = lopdf::Document::load_mem(&bytes).map_err(|e| e.to_string())?;
+            let txt = pdf_core::extract_text(&d).join(" ");
+            let hits = ["财务", "报表", "营业", "收入", "合并"].iter().filter(|k| txt.contains(**k)).count();
+            if hits < 2 { return Err(format!("OCR applied layer text did not match expected Chinese keywords (hits={hits}): {txt}")); }
+            Ok(base64::engine::general_purpose::STANDARD.encode(txt))
+        }).unwrap();
+        assert!(out_b64.len() > 4);
+        assert!(ocr_runtime::ocr_job_status(job_id).is_err(), "completed job cleaned from map after apply");
     }
 }

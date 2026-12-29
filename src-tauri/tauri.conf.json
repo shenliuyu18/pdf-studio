@@ -28,9 +28,17 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "resources": {
-      "pdfium/bin/pdfium.dll": "pdfium.dll"
+      "pdfium/bin/pdfium.dll": "pdfium.dll",
+      "ocr/tesseract.exe": "ocr/tesseract.exe",
+      "ocr/tessdata/chi_sim.traineddata": "ocr/tessdata/chi_sim.traineddata",
+      "ocr/tessdata/eng.traineddata": "ocr/tessdata/eng.traineddata",
+      "ocr/LICENSE-Tesseract-Apache-2.0.txt": "ocr/LICENSE-Tesseract-Apache-2.0.txt",
+      "ocr/LICENSE-Leptonica-BSD.txt": "ocr/LICENSE-Leptonica-BSD.txt",
+      "ocr/README-OCR.md": "ocr/README-OCR.md"
     },
     "icon": [
       "icons/32x32.png",

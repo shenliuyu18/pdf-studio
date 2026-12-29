@@ -10,6 +10,7 @@ export function initPageOrganizer(ctx) {
   let poOpen = false;
   let poSel = new Set();
   let thumbMenu = null;
+  let pendingBoxRefresh = null;
   const heldKeys = new Set();
   window.addEventListener("keydown", (e) => heldKeys.add(e.key), true);
   window.addEventListener("keyup", (e) => heldKeys.delete(e.key), true);
@@ -376,13 +377,20 @@ export function initPageOrganizer(ctx) {
       const b64 = await runPageOp("pdf_set_page_box", { docId: S.docId, page: p, kind: String(r.kind || "crop"), rect: [Number(r.x), Number(r.y), Number(r.w), Number(r.h)] }, "", false);
       if (b64) last = b64;
     }
-    if (last) { await refreshBytes(last); markDirty(); }
+    if (last) {
+      pendingBoxRefresh = (async () => {
+        try { await refreshBytes(last); markDirty(); }
+        finally { pendingBoxRefresh = null; }
+      })();
+      await pendingBoxRefresh;
+    }
     setStatus("页面框已更新");
     await reloadPoAfterChange();
   }
 
   async function runCropBoxPick() {
     if (!S.docId) { setStatus("请先打开 PDF"); return; }
+    if (pendingBoxRefresh) { try { await pendingBoxRefresh; } catch {} }
     if (!ctx.pickRegion) return;
     const res = await ctx.pickRegion({ title: "框选 CropBox 裁剪框区域", mode: "rect", multi: false, showOk: false });
     if (!res || !res.rects || !res.rects[0]) { setStatus("已取消框选裁剪框"); return; }

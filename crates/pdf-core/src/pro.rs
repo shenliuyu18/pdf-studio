@@ -500,39 +500,7 @@ pub fn add_ocr_text_layer(doc: &mut Document, page: u32, words: &[(String, f32, 
 /// OutputIntent + version. **Not** a certified PDF/A conversion (font / output
 /// profile embedding are not guaranteed).
 pub fn prep_pdfa(doc: &mut Document, title: &str) -> Result<()> {
-    if doc.is_encrypted() {
-        return Err(PdfError::msg("请先移除加密再转换为 PDF/A"));
-    }
-    let xmp = format!(
-        r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
-<x:xmpmeta xmlns:x="adobe:ns:meta/">
- <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-  <rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
-   <pdfaid:part>2</pdfaid:part>
-   <pdfaid:conformance>B</pdfaid:conformance>
-  </rdf:Description>
-  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
-   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt></dc:title>
-  </rdf:Description>
- </rdf:RDF>
-</x:xmpmeta>
-<?xpacket end="w"?>"#,
-        xml_escape(title)
-    );
-    let meta_id = doc.add_object(lopdf::Stream::new(
-        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
-        xmp.into_bytes(),
-    ));
-    doc.catalog_mut()?.set("Metadata", Object::Reference(meta_id));
-    let oi_id = doc.add_object(dictionary! {
-        "Type" => "OutputIntent",
-        "S" => "GTS_PDFA1",
-        "OutputConditionIdentifier" => Object::string_literal("sRGB IEC61966-2.1"),
-        "Info" => Object::string_literal("sRGB IEC61966-2.1"),
-    });
-    doc.catalog_mut()?.set("OutputIntents", vec![Object::Reference(oi_id)]);
-    doc.version = "1.7".to_string();
-    Ok(())
+    crate::pdfa::apply_pdfa2b_rules(doc, title).map(|_| ())
 }
 
 // ---------------------------------------------------------------- blank page
@@ -1046,6 +1014,11 @@ pub struct PdfaReport {
     pub pdfa_part: Option<i64>,
     pub issues: Vec<String>,
     pub ok: bool,
+    pub conformance: Option<String>,
+    pub icc_stream_ok: bool,
+    pub unembedded_font_count: usize,
+    pub unembedded_font_names: Vec<String>,
+    pub is_certified: bool,
 }
 
 /// Self-check whether the document has the basic PDF/A identification pieces.
@@ -1055,31 +1028,66 @@ pub fn pdfa_check(doc: &Document) -> PdfaReport {
     let has_oi = cat.map(|c| c.get(b"OutputIntents").is_ok()).unwrap_or(false);
     let encrypted = doc.is_encrypted();
     let mut pdfa_part = None;
+    let mut conformance = None;
     if let Some(c) = cat {
-        if let Ok(Object::Reference(mid)) = c.get(b"Metadata") {
-            if let Ok(s) = doc.get_object(*mid).and_then(|o| o.as_stream()) {
-                let txt = String::from_utf8_lossy(&s.content);
-                if txt.contains("pdfaid:part") {
-                    pdfa_part = Some(2);
+        if let Ok(mobj) = c.get(b"Metadata") {
+            let mref = mobj.as_reference().ok();
+            if let Some(mid) = mref {
+                if let Ok(s) = doc.get_object(mid).and_then(|o| o.as_stream()) {
+                    let txt = String::from_utf8_lossy(&s.content);
+                    if txt.contains("<pdfaid:part>2</pdfaid:part>") || txt.contains("pdfaid:part") {
+                        pdfa_part = Some(2);
+                    }
+                    if txt.contains("<pdfaid:conformance>B</pdfaid:conformance>") || txt.contains("conformance>B<") {
+                        conformance = Some("B".to_string());
+                    }
                 }
             }
         }
     }
+    // Check real ICC DestOutputProfile stream inside OutputIntents.
+    let mut icc_stream_ok = false;
+    if let Some(c) = cat {
+        if let Ok(ois) = c.get(b"OutputIntents") {
+            let oi_arr = match ois {
+                Object::Array(a) => Some(a.clone()),
+                Object::Reference(r) => doc.get_object(*r).ok().and_then(|o| o.as_array().ok()).cloned(),
+                _ => None,
+            };
+            if let Some(arr) = oi_arr {
+                for item in arr {
+                    let oid = item.as_reference().ok();
+                    let d = oid.and_then(|id| doc.get_object(id).ok()).and_then(|o| o.as_dict().ok()).cloned();
+                    if let Some(d) = d {
+                        if let Ok(dp) = d.get(b"DestOutputProfile") {
+                            let dp_res = dp.as_reference().ok()
+                                .and_then(|r| doc.get_object(r).ok())
+                                .or_else(|| Some(dp));
+                            if let Some(st) = dp_res.and_then(|o| o.as_stream().ok()) {
+                                if st.content.len() > 128 { icc_stream_ok = true; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let fs = crate::pdfa::font_embedding_summary(doc);
     let mut issues = Vec::new();
-    if !has_xmp {
-        issues.push("缺少 XMP 元数据(/Metadata)".into());
+    if !has_xmp { issues.push("缺少 XMP 元数据(/Metadata)".into()); }
+    if !has_oi { issues.push("缺少 OutputIntent".into()); }
+    else if !icc_stream_ok { issues.push("OutputIntent 缺少真实 /DestOutputProfile ICC 色彩配置文件".into()); }
+    if encrypted { issues.push("文档已加密（PDF/A 不允许加密）".into()); }
+    if pdfa_part.is_none() { issues.push("XMP 未标注 pdfaid:part".into()); }
+    if !fs.unembedded_names.is_empty() {
+        issues.push(format!("字体未全部嵌入（{} 个：{}；规则自检不伪造字体认证）", fs.unembedded_names.len(), fs.unembedded_names.iter().take(5).cloned().collect::<Vec<_>>().join("、")));
     }
-    if !has_oi {
-        issues.push("缺少 OutputIntent".into());
+    let ok = !encrypted && has_xmp && has_oi && pdfa_part.is_some() && icc_stream_ok && conformance.is_some();
+    PdfaReport {
+        has_xmp, has_output_intent: has_oi, encrypted, pdfa_part, issues, ok,
+        conformance, icc_stream_ok, unembedded_font_count: fs.unembedded_names.len(),
+        unembedded_font_names: fs.unembedded_names, is_certified: false,
     }
-    if encrypted {
-        issues.push("文档已加密（PDF/A 不允许加密）".into());
-    }
-    if pdfa_part.is_none() {
-        issues.push("XMP 未标注 pdfaid:part".into());
-    }
-    let ok = !encrypted && has_xmp && has_oi && pdfa_part.is_some();
-    PdfaReport { has_xmp, has_output_intent: has_oi, encrypted, pdfa_part, issues, ok }
 }
 
 #[cfg(test)]
