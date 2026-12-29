@@ -1049,6 +1049,124 @@ fn redact_keyword_rects(state: State<AppState>, doc_id: u64, keywords: Vec<Strin
     Ok(by_page.into_iter().map(|(page, rects)| obj_edit::PageRedactRects { page, rects }).collect())
 }
 
+
+// ---------------------------------------------------------------- M5: AcroForm engine commands
+
+#[derive(Serialize)]
+struct FormOpResult {
+    base64: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    count: usize,
+}
+
+fn commit_form_bytes(state: &State<AppState>, doc_id: u64, doc: &pdf_core::Document) -> Result<String, String> {
+    let out = pdf_core::save_to_bytes(doc).map_err(estr)?;
+    {
+        let mut docs = state.docs.lock().map_err(|_| "文档状态锁异常".to_string())?;
+        doc_state::commit_map_bytes(&mut docs, doc_id, out.clone())?;
+    }
+    Ok(encode(&out))
+}
+
+#[tauri::command]
+fn pdf_form_fields(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::forms::FormFieldInfo>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::forms::list_form_fields(&doc))
+}
+
+#[tauri::command]
+fn pdf_form_set_values(state: State<AppState>, doc_id: u64, values: Vec<pdf_core::forms::FieldSetItem>) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let n = pdf_core::forms::set_form_values(&mut doc, &values)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id: String::new(), count: n })
+}
+
+#[tauri::command]
+fn pdf_form_reset(state: State<AppState>, doc_id: u64) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let n = pdf_core::forms::reset_form_fields(&mut doc)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id: String::new(), count: n })
+}
+
+#[tauri::command]
+fn pdf_form_add_field(state: State<AppState>, doc_id: u64, spec: pdf_core::forms::NewFieldSpec) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let id = pdf_core::forms::add_form_field_v2(&mut doc, &spec)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id, count: 1 })
+}
+
+#[tauri::command]
+fn pdf_form_update(state: State<AppState>, doc_id: u64, id: String, patch: pdf_core::forms::FieldPatch) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::forms::update_field_props(&mut doc, &id, &patch)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id, count: 1 })
+}
+
+#[tauri::command]
+fn pdf_form_delete(state: State<AppState>, doc_id: u64, id: String) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::forms::delete_form_field(&mut doc, &id)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id: String::new(), count: 1 })
+}
+
+#[tauri::command]
+fn pdf_form_tab_order(state: State<AppState>, doc_id: u64, page: u32, widget_ids: Vec<String>) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::forms::set_page_tab_order(&mut doc, page, &widget_ids)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id: String::new(), count: widget_ids.len() })
+}
+
+#[tauri::command]
+fn pdf_form_export_xfdf(state: State<AppState>, doc_id: u64, path: String) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let xml = pdf_core::forms::export_form_data_xfdf(&doc);
+    std::fs::write(&path, xml.as_bytes()).map_err(estr)?;
+    Ok(FormOpResult { base64: String::new(), id: String::new(), count: 1 })
+}
+
+#[tauri::command]
+fn pdf_form_import_xfdf(state: State<AppState>, doc_id: u64, xml: String) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let n = pdf_core::forms::import_form_data_xfdf(&mut doc, &xml)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id: String::new(), count: n })
+}
+
+#[tauri::command]
+fn pdf_form_export_csv(state: State<AppState>, doc_id: u64, path: String) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let csv = pdf_core::forms::export_form_csv(&doc);
+    std::fs::write(&path, csv.as_bytes()).map_err(estr)?;
+    Ok(FormOpResult { base64: String::new(), id: String::new(), count: 1 })
+}
+
+#[tauri::command]
+fn pdf_form_import_csv(state: State<AppState>, doc_id: u64, csv: String) -> Result<FormOpResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let n = pdf_core::forms::import_form_csv(&mut doc, &csv)?;
+    let b64 = commit_form_bytes(&state, doc_id, &doc)?;
+    Ok(FormOpResult { base64: b64, id: String::new(), count: n })
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -1426,6 +1544,17 @@ fn main() {
             bates_numbering_cmd,
             pdf_apply_redaction,
             redact_keyword_rects,
+            pdf_form_fields,
+            pdf_form_set_values,
+            pdf_form_reset,
+            pdf_form_add_field,
+            pdf_form_update,
+            pdf_form_delete,
+            pdf_form_tab_order,
+            pdf_form_export_xfdf,
+            pdf_form_import_xfdf,
+            pdf_form_export_csv,
+            pdf_form_import_csv,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -1594,5 +1723,33 @@ mod tests {
         let d = pdf_core::load(&out).unwrap();
         let t = pdf_core::extract_text(&d).join("\n");
         assert!(t.contains("内部机密") && t.contains("A-0001") && t.contains("A-0002"), "extracted: {t}");
+    }
+
+    #[test]
+    fn m5_legacy_and_full_form_commands_preserve_and_fill() {
+        let base = m1_sample_pdf();
+        let mut doc = pdf_core::load(&base).unwrap();
+        pdf_core::pro::add_form_field(&mut doc, 1, "agree", "checkbox", [60.0, 600.0, 16.0, 16.0], "0").unwrap();
+        pdf_core::pro::add_form_field(&mut doc, 1, "name_cn", "text", [60.0, 550.0, 180.0, 24.0], "").unwrap();
+        pdf_core::pro::add_form_field(&mut doc, 1, "city", "combo", [60.0, 500.0, 120.0, 22.0], "北京").unwrap();
+        let infos0 = pdf_core::forms::list_form_fields(&doc);
+        assert_eq!(infos0.len(), 3, "3 fields via legacy entry points");
+        let saved = pdf_core::save_to_bytes(&doc).unwrap();
+        let n = pdf_core::forms::set_form_values(&mut doc, &[
+            pdf_core::forms::FieldSetItem { name: "name_cn".into(), value: "王小明".into(), widget_id: String::new() },
+            pdf_core::forms::FieldSetItem { name: "city".into(), value: "上海".into(), widget_id: String::new() },
+        ]).unwrap();
+        assert_eq!(n, 2);
+        let bytes = pdf_core::save_to_bytes(&doc).unwrap();
+        let dl = pdf_core::load(&bytes).unwrap();
+        let out = pdf_core::forms::list_form_fields(&dl);
+        assert_eq!(out.iter().find(|f| f.name == "name_cn").unwrap().value, "王小明");
+        assert_eq!(out.iter().find(|f| f.name == "city").unwrap().value, "上海");
+        // Undo stack restores bytes before form set
+        let mut store = std::collections::HashMap::new();
+        store.insert(1u64, doc_state::DocEntry::new(saved.clone(), false));
+        doc_state::commit_map_bytes(&mut store, 1, bytes.clone()).unwrap();
+        store.get_mut(&1).unwrap().undo();
+        assert_eq!(store.get(&1).unwrap().bytes.len(), saved.len());
     }
 }

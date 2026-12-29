@@ -300,62 +300,7 @@ pub fn add_outline(doc: &mut Document, items: &[(String, u32)]) -> Result<()> {
 // ---------------------------------------------------------------- form filling
 /// Fill AcroForm text fields. `values` maps fully-qualified field name -> value.
 pub fn fill_form(doc: &mut Document, values: &HashMap<String, String>) -> Result<usize> {
-    // gather field object ids from the AcroForm field tree
-    let acro_id = match doc
-        .catalog()
-        .ok()
-        .and_then(|c| c.get(b"AcroForm").ok())
-        .and_then(|o| o.as_reference().ok())
-    {
-        Some(id) => id,
-        None => return Ok(0),
-    };
-    let mut stack: Vec<ObjectId> = Vec::new();
-    if let Ok(Object::Dictionary(acro)) = doc.get_object(acro_id) {
-        if let Ok(Object::Array(fields)) = acro.get(b"Fields") {
-            for f in fields {
-                if let Ok(id) = f.as_reference() {
-                    stack.push(id);
-                }
-            }
-        }
-    }
-    let mut filled = 0;
-    let mut to_appear: Vec<(ObjectId, String)> = Vec::new();
-    while let Some(fid) = stack.pop() {
-        let (name, kids, is_text) = {
-            let dict = match doc.get_object(fid).ok().and_then(|o| o.as_dict().ok()) {
-                Some(d) => d.clone(),
-                None => continue,
-            };
-            let name = dict.get(b"T").map(obj_to_text).unwrap_or_default();
-            let ft = dict.get(b"FT").map(obj_to_text).ok();
-            let is_text = ft.as_deref() == Some("Tx") || ft.is_none();
-            let kids: Vec<ObjectId> = dict
-                .get(b"Kids")
-                .ok()
-                .and_then(|o| o.as_array().ok())
-                .map(|arr| arr.iter().filter_map(|k| k.as_reference().ok()).collect())
-                .unwrap_or_default();
-            (name, kids, is_text)
-        };
-        if is_text && !name.is_empty() {
-            if let Some(val) = values.get(&name) {
-                if let Ok(Object::Dictionary(d)) = doc.get_object_mut(fid) {
-                    d.set("V", Object::string_literal(val.clone()));
-                    filled += 1;
-                }
-                to_appear.push((fid, val.clone()));
-            }
-        }
-        for k in kids {
-            stack.push(k);
-        }
-    }
-    for (fid, val) in to_appear {
-        attach_text_appearance(doc, fid, &val);
-    }
-    Ok(filled)
+    crate::forms::fill_form_compat(doc, values)
 }
 
 /// Build a Form XObject appearance stream (Helvetica) for a widget rectangle.
@@ -863,84 +808,7 @@ fn rect_array([x1, y1, x2, y2]: [f32; 4]) -> Vec<Object> {
 /// Create a new AcroForm field (text or checkbox) as a widget on `page`.
 /// `rect` = [x, y, w, h] in points; `kind` = "text" | "checkbox".
 pub fn add_form_field(doc: &mut Document, page: u32, name: &str, kind: &str, rect: [f32; 4], value: &str) -> Result<()> {
-    let pages = doc.get_pages();
-    let page_id = pages
-        .get(&page)
-        .copied()
-        .ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
-    let [x, y, w, h] = rect;
-    let bbox = [x, y, x + w, y + h];
-
-    // Resolve / create AcroForm dict (preserving existing fields).
-    let mut acro = match doc.catalog().ok().and_then(|c| c.get(b"AcroForm").ok()) {
-        Some(Object::Dictionary(d)) => d.clone(),
-        Some(Object::Reference(r)) => doc.get_object(*r).ok().and_then(|o| o.as_dict().ok()).cloned().unwrap_or_else(Dictionary::new),
-        _ => Dictionary::new(),
-    };
-    let font_id = doc.add_object(dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
-    });
-    acro.set("DR", dictionary! { "Font" => dictionary!{ "Helv" => Object::Reference(font_id) } });
-    acro.set("DA", Object::string_literal("/Helv 0 Tf 0 g"));
-
-    let field_id;
-    if kind == "checkbox" {
-        let on = matches!(value, "1" | "true" | "True" | "yes" | "Yes" | "on" | "On");
-        let check = format!(
-            "q 0 0 0 RG 2 w {cx1} {cy} m {cx2} {cy2} l {cx3} {cy3} l S Q",
-            cx1 = x + w * 0.18, cy = y + h * 0.5, cx2 = x + w * 0.42, cy2 = y + h * 0.22, cx3 = x + w * 0.82, cy3 = y + h * 0.8
-        );
-        let border = format!("q 0 0 0 RG 1 w {} {} {} {} re S Q", x + 1.0, y + 1.0, w - 2.0, h - 2.0);
-        let yes_ap = build_form(doc, bbox, format!("{border}\n{check}\n"), false);
-        let off_ap = build_form(doc, bbox, border, false);
-        let apmap = dictionary! {
-            "Yes" => Object::Reference(yes_ap),
-            "Off" => Object::Reference(off_ap),
-        };
-        let as_val = Object::Name(if on { b"Yes".to_vec() } else { b"Off".to_vec() });
-        field_id = doc.add_object(dictionary! {
-            "Type" => "Annot", "Subtype" => "Widget", "FT" => "Btn",
-            "T" => Object::string_literal(name.to_string()),
-            "Rect" => rect_array(bbox), "F" => Object::Integer(4), "P" => Object::Reference(page_id),
-            "V" => as_val.clone(), "AS" => as_val,
-            "AP" => dictionary!{ "N" => Object::Dictionary(apmap) },
-        });
-    } else {
-        let content = format!(
-            "q\nBT\n/Helv {} Tf\n0 0 0 rg\n{} {} Td\n({}) Tj\nET\nQ\n",
-            (h * 0.55).max(6.0), x + w * 0.03, y + h * 0.25, escape(value)
-        );
-        let ap = build_form(doc, bbox, content, true);
-        field_id = doc.add_object(dictionary! {
-            "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
-            "T" => Object::string_literal(name.to_string()),
-            "Rect" => rect_array(bbox), "F" => Object::Integer(4), "P" => Object::Reference(page_id),
-            "DA" => Object::string_literal("/Helv 0 Tf 0 g"),
-            "V" => Object::string_literal(value.to_string()),
-            "AP" => dictionary!{ "N" => Object::Reference(ap) },
-        });
-    }
-
-    // append field to AcroForm /Fields
-    let mut fields: Vec<Object> = match acro.get(b"Fields").ok().and_then(|o| o.as_array().ok()) {
-        Some(a) => a.clone(),
-        None => Vec::new(),
-    };
-    fields.push(Object::Reference(field_id));
-    acro.set("Fields", Object::Array(fields));
-    let acro_id = doc.add_object(Object::Dictionary(acro));
-    doc.catalog_mut()?.set("AcroForm", Object::Reference(acro_id));
-
-    // add widget to page /Annots
-    if let Ok(Object::Dictionary(p)) = doc.get_object_mut(page_id) {
-        let mut arr: Vec<Object> = match p.get(b"Annots").ok().and_then(|o| o.as_array().ok()) {
-            Some(a) => a.clone(),
-            None => Vec::new(),
-        };
-        arr.push(Object::Reference(field_id));
-        p.set("Annots", Object::Array(arr));
-    }
-    Ok(())
+    crate::forms::add_form_field_compat(doc, page, name, kind, rect, value)
 }
 
 // ---------------------------------------------------------------- layers (OCG)
