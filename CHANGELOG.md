@@ -1,0 +1,28 @@
+# Changelog
+
+本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [语义化版本 SemVer](https://semver.org/lang/zh-CN/)。
+
+新增条目请写入 `[Unreleased]` 段，并按标准分类：`Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`。
+发布时把 `[Unreleased]` 改为具体版本号与日期。
+
+## [Unreleased]
+
+### Added
+- 强制标准变更日志：Keep a Changelog 格式 + CI 校验（`Changelog / Validate changelog`）与 PR 模板必填项
+- 手动 / tag(`v*`) 触发的构建工作流（仅上传 NSIS artifact，不创建 Release）
+
+### Changed
+- GitHub Actions 升级到 v7（checkout / setup-node / upload-artifact）
+- Dependabot 改为按组聚合、限制打开 PR 数；开启漏洞警报与自动安全修复
+
+### Fixed
+- 缓存 LRU 清理边界更稳健
+
+## [0.1.0] - 2026-12-29
+
+### Added
+- Tauri v2 + Rust `pdf-core` 的轻量 PDF 编辑/预览桌面应用
+- PDFium 原生渲染：多线程渲染池、缩略图磁盘缓存、页级懒加载
+- 注释、文本/图片/矢量编辑、加密、签名、OCR、PDF/A 等能力
+- GitHub Actions CI（Rust 测试 / 前端构建 / Tauri 检查）与 Dependabot

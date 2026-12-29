@@ -1,6 +1,7 @@
 # PDF Studio
 
 [![CI](https://github.com/shenliuyu18/pdf-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/shenliuyu18/pdf-studio/actions/workflows/ci.yml)
+[![Changelog](https://img.shields.io/badge/keep--a--changelog-1.1.0-orange.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24c8db)
