@@ -9,6 +9,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod doc_state;
+
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use pdf_core::annotate::Annotation;
 use pdf_core::{EncryptOptions, PdfInfo};
