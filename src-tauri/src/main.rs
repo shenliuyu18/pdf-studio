@@ -1167,6 +1167,175 @@ fn pdf_form_import_csv(state: State<AppState>, doc_id: u64, csv: String) -> Resu
     Ok(FormOpResult { base64: b64, id: String::new(), count: n })
 }
 
+
+// ---------------------------------------------------------------- M6: OCG layers, attachments, page boxes/organizer, multi-merge
+
+#[tauri::command]
+fn pdf_list_ocgs(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::ocg::OcgInfo>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::ocg::list_ocgs(&doc))
+}
+
+#[tauri::command]
+fn pdf_set_ocg_visibility(state: State<AppState>, doc_id: u64, id: String, visible: bool) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::ocg::set_ocg_visibility(&mut doc, &id, visible)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_create_ocg_cmd(state: State<AppState>, doc_id: u64, name: String, visible: bool) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::ocg::create_ocg(&mut doc, &name, visible)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_list_attachments(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::attach::AttachmentInfo>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::attach::list_attachments(&doc))
+}
+
+fn extract_att_bytes(doc_id: u64, index: usize, state: &State<AppState>) -> Result<(String, Vec<u8>), String> {
+    let raw = doc_bytes(state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::attach::extract_attachment(&doc, index)
+}
+
+#[tauri::command]
+fn pdf_extract_attachment_to(state: State<AppState>, doc_id: u64, index: usize, save_path: String) -> Result<u64, String> {
+    let (_, bytes) = extract_att_bytes(doc_id, index, &state)?;
+    let n = bytes.len() as u64;
+    std::fs::write(&save_path, bytes).map_err(estr)?;
+    Ok(n)
+}
+
+#[tauri::command]
+fn pdf_open_attachment_external(state: State<AppState>, doc_id: u64, index: usize) -> Result<String, String> {
+    let (name, bytes) = extract_att_bytes(doc_id, index, &state)?;
+    let dir = std::env::temp_dir().join(format!("PDFStudio_attach_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(estr)?;
+    let p = dir.join(name);
+    std::fs::write(&p, bytes).map_err(estr)?;
+    open_path_with_system_default(&p)?;
+    Ok(p.to_string_lossy().to_string())
+}
+
+fn open_path_with_system_default(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe").arg(path).spawn().map_err(|e| format!("无法调用系统默认程序: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(path).spawn().map_err(|e| format!("无法打开文件: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(path).spawn().map_err(|e| format!("无法打开文件: {e}"))?;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn pdf_add_attachments_cmd(state: State<AppState>, doc_id: u64, paths: Vec<String>) -> Result<String, String> {
+    let mut files = Vec::new();
+    for p in paths {
+        let path = std::path::Path::new(&p);
+        let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "attachment.bin".into());
+        let bytes = std::fs::read(path).map_err(estr)?;
+        files.push((name, bytes));
+    }
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::attach::add_files_multi(&mut doc, &files)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_delete_attachment(state: State<AppState>, doc_id: u64, index: usize) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::attach::delete_attachment(&mut doc, index)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_get_page_boxes(state: State<AppState>, doc_id: u64, page: u32) -> Result<pdf_core::pagebox::PageBoxes, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pagebox::get_page_boxes(&doc, page)
+}
+
+#[tauri::command]
+fn pdf_set_page_box(state: State<AppState>, doc_id: u64, page: u32, kind: String, rect: [f32; 4]) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pagebox::set_page_box(&mut doc, page, &kind, rect)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_resize_pages(state: State<AppState>, doc_id: u64, width: f32, height: f32, pages: Vec<u32>, aspect_fit: bool) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pagebox::resize_pages_to(&mut doc, width, height, &pages, aspect_fit)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+#[tauri::command]
+fn pdf_split_halves(state: State<AppState>, doc_id: u64, pages: Vec<u32>) -> Result<String, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pagebox::split_pages_halves(&mut doc, &pages)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    commit_bytes_return(&state, doc_id, out)
+}
+
+fn merge_files_impl(paths: &[String], out_path: &str, add_bookmarks: bool) -> Result<usize, String> {
+    if paths.is_empty() { return Err("没有要合并的文件".into()); }
+    let mut docs = Vec::new();
+    let mut titles: Vec<(String, u32)> = Vec::new();
+    let mut running = 1u32;
+    for p in paths {
+        let b = std::fs::read(p).map_err(|e| format!("读取 {p} 失败: {e}"))?;
+        let d = pdf_core::load(&b).map_err(|e| format!("解析 {p} 失败: {e}"))?;
+        let n = d.get_pages().len() as u32;
+        let title = std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "文档".into());
+        titles.push((title, running));
+        running += n;
+        docs.push(d);
+    }
+    let mut merged = pdf_core::merge(docs).map_err(estr)?;
+    let total = merged.get_pages().len();
+    if add_bookmarks && !titles.is_empty() {
+        let nodes: Vec<pdf_core::outline_v2::OutlineNode> = titles.into_iter().map(|(t, pg)| pdf_core::outline_v2::OutlineNode {
+            id: String::new(), title: t, page: pg, bold: false, color: [0.0, 0.0, 0.0], children: Vec::new(),
+        }).collect();
+        pdf_core::outline_v2::write_outline_tree(&mut merged, &nodes)?;
+    }
+    let out = pdf_core::save_to_bytes(&merged).map_err(estr)?;
+    std::fs::write(out_path, out).map_err(estr)?;
+    Ok(total)
+}
+
+#[tauri::command]
+fn merge_files_to_pdf(paths: Vec<String>, out_path: String, add_bookmarks: bool) -> Result<usize, String> {
+    merge_files_impl(&paths, &out_path, add_bookmarks)
+}
+
 fn pdfium_dll_path() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -1555,6 +1724,19 @@ fn main() {
             pdf_form_import_xfdf,
             pdf_form_export_csv,
             pdf_form_import_csv,
+            pdf_list_ocgs,
+            pdf_set_ocg_visibility,
+            pdf_create_ocg_cmd,
+            pdf_list_attachments,
+            pdf_extract_attachment_to,
+            pdf_open_attachment_external,
+            pdf_add_attachments_cmd,
+            pdf_delete_attachment,
+            pdf_get_page_boxes,
+            pdf_set_page_box,
+            pdf_resize_pages,
+            pdf_split_halves,
+            merge_files_to_pdf,
             startup_file,
         ])
         .run(tauri::generate_context!())
@@ -1751,5 +1933,114 @@ mod tests {
         doc_state::commit_map_bytes(&mut store, 1, bytes.clone()).unwrap();
         store.get_mut(&1).unwrap().undo();
         assert_eq!(store.get(&1).unwrap().bytes.len(), saved.len());
+    }
+
+    #[allow(unused_imports)]
+    use lopdf::dictionary;
+
+    fn m6_write_tiny_pdf(path: &std::path::Path, page_count: usize) {
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let mut kids = Vec::new();
+        for i in 0..page_count {
+            let data = "BT ET".to_string();
+            let cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, data.into_bytes()));
+            let pid = doc.add_object(lopdf::dictionary! {
+                "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+                "Resources" => lopdf::dictionary! {},
+                "Contents" => lopdf::Object::Reference(cid),
+            });
+            let _ = i;
+            kids.push(lopdf::Object::from(pid));
+        }
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => page_count as i64 }));
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        doc.save(path).unwrap();
+    }
+
+    #[test]
+    fn m6_merge_multiple_pdfs_with_filename_bookmarks() {
+        let dir = std::env::temp_dir().join(format!("pdfstudio_m6_merge_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("alpha.pdf");
+        let b = dir.join("beta.pdf");
+        m6_write_tiny_pdf(&a, 2);
+        m6_write_tiny_pdf(&b, 3);
+        let out = dir.join("merged.pdf");
+        let n = merge_files_impl(&[a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()], &out.to_string_lossy(), true).unwrap();
+        assert_eq!(n, 5, "merged page count 2+3=5");
+        let merged = pdf_core::load(&std::fs::read(&out).unwrap()).unwrap();
+        assert_eq!(merged.get_pages().len(), 5);
+        let ol = pdf_core::outline_v2::get_outline(&merged);
+        assert_eq!(ol.len(), 2, "2 filename bookmarks");
+        assert_eq!(ol[0].title, "alpha");
+        assert_eq!(ol[0].page, 1);
+        assert_eq!(ol[1].title, "beta");
+        assert_eq!(ol[1].page, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m6_pdfium_respects_ocg_off_for_layer_visibility_pixels() {
+        use pdfium_render::prelude::*;
+        if pdfium_dll_path().is_none() { return; }
+        // Build a PDF with a filled black square inside an OCG marked content block.
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let data = b"q 0 0 0 rg 50 650 100 100 re f Q".to_vec();
+        let cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, data));
+        let pid = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page", "Parent" => lopdf::Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => lopdf::dictionary! {},
+            "Contents" => lopdf::Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, lopdf::Object::Dictionary(lopdf::dictionary! { "Type" => "Pages", "Kids" => vec![lopdf::Object::from(pid)], "Count" => 1 }));
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        let ocg_oid = pdf_core::ocg::create_ocg(&mut doc, "测试图层", true).unwrap();
+        let (n1, n2) = ocg_oid.split_once('_').unwrap();
+        let target_ocg_id: (u32, u16) = (n1.parse().unwrap(), n2.parse().unwrap());
+        // Wrap content in marked content /OC /L1 BDC ... EMC and bind L1 in page Resources Properties.
+        let raw_stream = b"/OC /L1 BDC\nq 0 0 0 rg 50 650 100 100 re f Q\nEMC".to_vec();
+        let new_cid = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, raw_stream));
+        doc.get_object_mut(pid).unwrap().as_dict_mut().unwrap().set("Contents", lopdf::Object::Reference(new_cid));
+        doc.get_object_mut(pid).unwrap().as_dict_mut().unwrap().set("Resources", lopdf::dictionary! { "Properties" => lopdf::dictionary! { "L1" => lopdf::Object::Reference(target_ocg_id) } });
+        let on_pdf = pdf_core::save_to_bytes(&doc).unwrap();
+
+        let count_dark_in_box = |bytes: &[u8]| -> usize {
+            let _lock = pdfium_engine::PDFIUM_OP_LOCK.lock().unwrap();
+            let p = pdfium_engine::shared_pdfium().unwrap();
+            let b = p.bindings();
+            let raw = pdfium_engine::RawDoc::open(b, bytes, None).unwrap();
+            let pg = pdfium_engine::RawPage::open(b, raw.h, 0).unwrap();
+            let bmp = b.FPDFBitmap_CreateEx(595, 842, 4, std::ptr::null_mut(), 0);
+            b.FPDFBitmap_FillRect(bmp, 0, 0, 595, 842, 0xFFFFFFFF);
+            b.FPDF_RenderPageBitmap(bmp, pg.h, 0, 0, 595, 842, 0, 1);
+            let stride = b.FPDFBitmap_GetStride(bmp) as usize;
+            let ptr = b.FPDFBitmap_GetBuffer(bmp) as *const u8;
+            let mut dark = 0;
+            for y in 100..230 { // page y 650..750 => bitmap y ~92..192
+                for x in 55..145 {
+                    unsafe {
+                        let q = ptr.add(y * stride + x * 4);
+                        if *q < 80 && *q.add(1) < 80 { dark += 1; }
+                    }
+                }
+            }
+            b.FPDFBitmap_Destroy(bmp);
+            dark
+        };
+        let dark_on = count_dark_in_box(&on_pdf);
+        assert!(dark_on > 1000, "layer visible -> black square drawn, dark px={dark_on}");
+
+        let mut d_off = pdf_core::load(&on_pdf).unwrap();
+        pdf_core::ocg::set_ocg_visibility(&mut d_off, &ocg_oid, false).unwrap();
+        let off_pdf = pdf_core::save_to_bytes(&d_off).unwrap();
+        let dark_off = count_dark_in_box(&off_pdf);
+        assert!(dark_off < dark_on / 10, "layer OFF must hide black square from PDFium render: on={dark_on} off={dark_off}");
     }
 }

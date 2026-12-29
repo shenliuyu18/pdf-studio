@@ -280,7 +280,21 @@
             </div>
             <div class="rglabel">组织</div>
           </div>
-        </section>
+                  <div class="rgroup">
+            <div class="ritems combo-row">
+              <div class="ritems">
+                <button id="btn-page-organizer" class="rbig" title="大视图组织页面（多选/移动/插页/删除）"><svg class="ic"><use href="#i-merge"/></svg><span>组织页面</span></button>
+                <button id="btn-merge-multi" class="rbig" title="合并多个本地 PDF 并自动建书签"><svg class="ic duo-b"><use href="#i-export"/></svg><span>多文件合并</span></button>
+              </div>
+              <div class="rstack">
+                <button id="btn-cropbox-pick" class="rsm" title="画布框选 CropBox 裁剪框"><svg class="ic duo-y"><use href="#i-crop"/></svg><span>CropBox框选</span></button>
+                <button id="btn-page-size" class="rsm" title="统一页面尺寸并保持纵横比"><svg class="ic"><use href="#i-fitpage"/></svg><span>统一页尺寸</span></button>
+                <button id="btn-split-spread" class="rsm" title="横向双页按中线拆分为左右两页"><svg class="ic"><use href="#i-split"/></svg><span>双页拆分</span></button>
+              </div>
+            </div>
+            <div class="rglabel">页面精编</div>
+          </div>
+</section>
 
         <!-- 批注 -->
         <section class="rpanel" data-panel="comment">
@@ -568,7 +582,21 @@
             </div>
             <div class="rglabel">导航与图层</div>
           </div>
-        </section>
+                  <div class="rgroup">
+            <div class="ritems combo-row">
+              <div class="ritems">
+                <button id="btn-view-hand" class="rbig" title="抓手平移（空格键临时抓手）"><svg class="ic"><use href="#i-cursor"/></svg><span>抓手</span></button>
+                <button id="btn-view-spread" class="rbig" title="对开双页并排显示"><svg class="ic"><use href="#i-single"/></svg><span>对开页</span></button>
+              </div>
+              <div class="rstack">
+                <button id="btn-view-rot" class="rsm" title="仅临时旋转视图，不改 PDF"><svg class="ic"><use href="#i-rotate-cw"/></svg><span>旋转视图</span></button>
+                <button id="btn-rulers" class="rsm" title="显示标尺与参考线"><svg class="ic"><use href="#i-rect"/></svg><span>标尺</span></button>
+                <button id="btn-loupe" class="rsm" title="局部放大镜 2.5x"><svg class="ic duo-b"><use href="#i-search"/></svg><span>放大镜</span></button>
+              </div>
+            </div>
+            <div class="rglabel">阅读工具</div>
+          </div>
+</section>
       </div>
 
       <!-- ================= Workspace ================= -->
@@ -589,11 +617,15 @@
             <button class="pnav active" data-panel="thumbs">页面</button>
             <button class="pnav" data-panel="bookmarks">书签</button>
             <button class="pnav" data-panel="comments">批注</button>
+                      <button class="pnav" data-panel="layers" data-label-key="layers">图层</button>
+            <button class="pnav" data-panel="attach" data-label-key="attach">附件</button>
           </div>
           <div class="pbody">
             <div id="thumbs"></div>
             <div id="bookmarks-list" class="plist" style="display:none"></div>
             <div id="comments-list" class="plist" style="display:none"></div>
+            <div id="layers-list" class="plist" style="display:none"></div>
+            <div id="attach-list" class="plist" style="display:none"></div>
           </div>
         </aside>
         <button id="btn-show-panel" class="show-panel-edge" title="显示导航窗格" style="display:none"><svg class="ic"><use href="#i-panel"/></svg></button>
