@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod doc_state;
+mod pdfium_engine;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use pdf_core::annotate::Annotation;
@@ -652,6 +653,7 @@ fn pdfium_dll_path() -> Option<PathBuf> {
         }
     }
     cands.push(PathBuf::from("pdfium.dll"));
+    cands.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pdfium/bin/pdfium.dll"));
     cands.push(PathBuf::from("src-tauri/pdfium/bin/pdfium.dll"));
     cands.into_iter().find(|p| p.exists())
 }
