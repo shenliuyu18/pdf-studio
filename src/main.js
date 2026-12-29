@@ -7,6 +7,7 @@ import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -109,6 +110,54 @@ $("#text-cancel").onclick = () => {
   modalResolve = null;
   if (r) r(null);
 };
+
+/* ---- Generic Fluent confirm/choice dialog (used for close-with-unsaved-changes etc.) ---- */
+let confirmResolve = null;
+function closeConfirmModal(val) {
+  const m = document.getElementById("confirm-modal");
+  if (!m || m.classList.contains("hidden")) return;
+  m.classList.add("hidden");
+  const r = confirmResolve;
+  confirmResolve = null;
+  if (r) r(val);
+}
+function openConfirmModal({ title, message, buttons }) {
+  return new Promise((resolve) => {
+    if (confirmResolve) { const prev = confirmResolve; confirmResolve = null; prev(null); }
+    confirmResolve = resolve;
+    document.getElementById("cf-title").textContent = title || "确认";
+    document.getElementById("cf-message").textContent = message || "";
+    const box = document.getElementById("cf-actions");
+    box.innerHTML = "";
+    (buttons || []).forEach((b) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = b.primary ? "office-primary-btn" : "office-secondary-btn";
+      btn.textContent = b.label;
+      btn.dataset.cfValue = b.value;
+      btn.onclick = (ev) => { ev.stopPropagation(); closeConfirmModal(b.value); };
+      box.appendChild(btn);
+    });
+    document.getElementById("confirm-modal").classList.remove("hidden");
+    requestAnimationFrame(() => {
+      const prim = box.querySelector(".office-primary-btn") || box.querySelector("button");
+      if (prim) prim.focus();
+    });
+  });
+}
+document.getElementById("cf-close").onclick = () => closeConfirmModal(null);
+document.getElementById("confirm-modal").addEventListener("mousedown", (e) => {
+  if (e.target && e.target.id === "confirm-modal") closeConfirmModal(null);
+});
+window.addEventListener("keydown", (e) => {
+  const m = document.getElementById("confirm-modal");
+  if (!m || m.classList.contains("hidden")) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeConfirmModal(null); }
+  else if (e.key === "Enter" && !(document.activeElement && document.activeElement.tagName === "BUTTON")) {
+    const prim = document.querySelector("#cf-actions .office-primary-btn");
+    if (prim) { e.preventDefault(); e.stopPropagation(); prim.click(); }
+  }
+}, true);
 
 // ------------------------------------------------------------------ document open / render
 async function openPath(path) {
@@ -766,18 +815,18 @@ async function doExtract() {
 }
 
 // ------------------------------------------------------------------ save (burn annotations)
-async function doSave(saveAs) {
+async function doSave(saveAs, explicitPath = null) {
   if (!S.docId) {
     setStatus("请先打开 PDF");
-    return;
+    return false;
   }
-  let path = S.filePath;
-  if (saveAs || !path) {
+  let path = explicitPath || S.filePath;
+  if (!explicitPath && (saveAs || !path)) {
     path = await saveDialog({
       defaultPath: path || "document.pdf",
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
-    if (!path) return;
+    if (!path) return false;
   }
   const flatten = $("#save-mode").value === "flatten";
   try {
@@ -789,9 +838,57 @@ async function doSave(saveAs) {
     setStatus(
       `已保存 → ${path.split(/[\\/]/).pop()}（${S.annots.length} 条批注 · ${flatten ? "烧录" : "标准注释"}）`
     );
+    return true;
   } catch (e) {
     setStatus("保存失败: " + e);
+    return false;
   }
+}
+
+function openSaveAsBackstage() {
+  if (!S.docId) { setStatus("请先打开要另存的 PDF"); return; }
+  if (UI.openBackstagePage) UI.openBackstagePage("saveas");
+}
+
+function openPrintBackstage() {
+  if (!S.pdf) { setStatus("请先打开要打印的 PDF"); return; }
+  if (UI.openBackstagePage) UI.openBackstagePage("print");
+}
+
+function saveAsSuggestedPath(filename) {
+  let name = (filename || "").trim() || "document.pdf";
+  if (!/\.pdf$/i.test(name)) name += ".pdf";
+  if (/^[a-zA-Z]:[\\/]/.test(name) || name.startsWith("\\\\")) return name;
+  if (name.includes("/") || name.includes("\\")) return name;
+  if (S.filePath) {
+    const m = S.filePath.match(/^(.*)[\\/][^\\/]+$/);
+    return m ? `${m[1]}/${name}` : name;
+  }
+  return null;
+}
+
+function prepareSaveAsPage() {
+  const cur = S.filePath ? S.filePath.split(/[\\/]/).pop() : "document.pdf";
+  const fInput = document.getElementById("sa-filename");
+  fInput.value = cur;
+  const dir = S.filePath ? S.filePath.replace(/[\\/][^\\/]+$/, "") : "默认位置（保存到当前目录或点击浏览选择）";
+  document.getElementById("sa-location").textContent = dir;
+  document.getElementById("sa-mode").value = $("#save-mode").value || "standard";
+  const rows = [
+    ["文档页数", S.numPages ? `${S.numPages} 页` : "-"],
+    ["批注数量", `${S.annots.length} 条`],
+    ["当前状态", S.dirty ? "有未保存更改" : "已保存"],
+    ["原文件", S.filePath || "尚未落盘"],
+  ];
+  const summaryBox = document.getElementById("sa-doc-summary");
+  summaryBox.innerHTML = "";
+  rows.forEach(([k, v]) => {
+    const row = document.createElement("div");
+    const s = document.createElement("span"); s.textContent = k;
+    const st = document.createElement("strong"); st.textContent = String(v);
+    row.append(s, st);
+    summaryBox.appendChild(row);
+  });
 }
 
 // ------------------------------------------------------------ professional tools
@@ -1207,7 +1304,7 @@ async function fitWidth() {
 // ------------------------------------------------------------------ wiring
 $("#btn-open").onclick = openFile;
 $("#btn-save").onclick = () => doSave(false);
-$("#btn-save-as").onclick = () => doSave(true);
+$("#btn-save-as").onclick = openSaveAsBackstage;
 $("#btn-zoom-in").onclick = () => setScale(S.viewScale * 1.15);
 $("#btn-zoom-out").onclick = () => setScale(S.viewScale / 1.15);
 $("#btn-fit").onclick = fitWidth;
@@ -1453,33 +1550,50 @@ function refreshBookmarks() {
 })();
 
 /* ---- print / attachment / compare ---- */
-async function printDocument() {
-  if (!S.pdf) { setStatus("请先打开 PDF"); return; }
-  setStatus("正在准备打印…");
+function printDocument() {
+  // Office 2024 behavior: Ctrl+P / Print button opens Backstage Print with preview & settings.
+  openPrintBackstage();
+}
+
+async function executePrintJob(pageList = null, copies = 1) {
+  if (!S.pdf) { setStatus("请先打开 PDF"); return false; }
+  const pagesToRender = pageList && pageList.length
+    ? pageList
+    : Array.from({ length: S.numPages }, (_, i) => i + 1);
+  const nCopies = Math.max(1, Math.min(99, Math.floor(Number(copies) || 1)));
+  setStatus(`正在准备打印 ${pagesToRender.length} 页 × ${nCopies} 份…`);
   const root = document.createElement("div");
   root.id = "print-root";
-  for (let p = 1; p <= S.numPages; p++) {
+  const dataUrls = [];
+  for (const p of pagesToRender) {
+    if (p < 1 || p > S.numPages) continue;
     const page = await S.pdf.getPage(p);
     const vp = page.getViewport({ scale: 2 });
     const c = document.createElement("canvas");
     c.width = Math.floor(vp.width);
     c.height = Math.floor(vp.height);
     await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-    const img = document.createElement("img");
-    img.src = c.toDataURL("image/png");
-    root.appendChild(img);
+    dataUrls.push(c.toDataURL("image/png"));
+  }
+  for (let n = 0; n < nCopies; n++) {
+    for (const src of dataUrls) {
+      const img = document.createElement("img");
+      img.src = src;
+      root.appendChild(img);
+    }
   }
   document.body.appendChild(root);
   document.body.classList.add("printing");
-  setStatus("已生成打印预览");
+  setStatus("已生成打印内容，打开系统打印对话框…");
   setTimeout(() => {
     try { window.print(); } catch (e) { setStatus("当前环境不支持打印对话框: " + e); }
     setTimeout(() => {
       document.body.classList.remove("printing");
       root.remove();
-      setStatus("打印结束");
+      setStatus("打印流程已结束");
     }, 500);
-  }, 200);
+  }, 120);
+  return true;
 }
 
 async function attachFile() {
@@ -1520,8 +1634,7 @@ async function compareDocs() {
   }
 }
 
-document.getElementById("btn-print").onclick = printDocument;
-document.getElementById("fb-print").onclick = () => { document.getElementById("backstage").classList.remove("open"); printDocument(); };
+document.getElementById("btn-print").onclick = () => printDocument();
 document.getElementById("btn-attachment").onclick = attachFile;
 document.getElementById("btn-compare").onclick = compareDocs;
 
@@ -1710,7 +1823,8 @@ document.getElementById("btn-visiblesign").onclick = async () => {
 
     if (meta && e.key === "F1") { e.preventDefault(); if (UI.toggleRibbon) UI.toggleRibbon(); return; }
     if (meta && e.key.toLowerCase() === "o") { e.preventDefault(); openFile(); return; }
-    if (meta && e.key.toLowerCase() === "s") { e.preventDefault(); doSave(e.shiftKey); return; }
+    if (meta && e.key.toLowerCase() === "s") { e.preventDefault(); if (e.shiftKey) openSaveAsBackstage(); else doSave(false); return; }
+    if (e.key === "F12" && !modalOpen) { e.preventDefault(); openSaveAsBackstage(); return; }
     if (meta && e.key.toLowerCase() === "p") { e.preventDefault(); printDocument(); return; }
     if (meta && e.key.toLowerCase() === "f") {
       e.preventDefault();
@@ -1779,10 +1893,12 @@ document.getElementById("btn-visiblesign").onclick = async () => {
     menu.appendChild(mkItem("提取页面为新 PDF…", () => doExtract(), "export"));
     addSep();
     menu.appendChild(mkItem("适应页宽", () => fitWidth(), "fit"));
-    menu.appendChild(mkItem("另存为…", () => doSave(true), "saveas", "Ctrl+Shift+S"));
+    menu.appendChild(mkItem("另存为…", () => openSaveAsBackstage(), "saveas", "Ctrl+Shift+S"));
     menu.appendChild(mkItem("打印…", () => printDocument(), "print", "Ctrl+P"));
     showMenuAt(e.clientX, e.clientY);
   });
+  // Expose context-menu primitives so Ribbon/QAT/status-bar right-click menus share the same Fluent menu.
+  Object.assign(UI, { ctxMenuEl: menu, ctxAddItem: mkItem, ctxAddSep: addSep, ctxShowAt: showMenuAt, ctxHide: hideMenu });
   function closeBackstageHelper() { if (UI.closeBackstage) UI.closeBackstage(); else document.getElementById("backstage").classList.remove("open"); }
 })();
 
@@ -2515,7 +2631,11 @@ function renderDocInfoPanel() {
     document.querySelectorAll(".bs-page").forEach((p) => p.classList.toggle("active", p.dataset.bspage === name));
     if (name === "home") renderRecents();
     if (name === "info") renderDocInfoPanel();
+    if (name === "saveas" && UI.prepareSaveAs) UI.prepareSaveAs();
+    if (name === "print" && UI.preparePrint) UI.preparePrint();
   };
+  UI.showBsPage = showBsPage;
+  UI.openBackstagePage = (name) => { UI.openBackstage(); showBsPage(name); };
   document.querySelectorAll(".bs-nav-item[data-bspage]").forEach((b) => {
     b.onclick = () => showBsPage(b.dataset.bspage);
   });
@@ -2794,6 +2914,7 @@ function renderDocInfoPanel() {
 
   /* ---------- Escape chain shared with themeShortcutsCtx ---------- */
   UI.handleEscape = () => {
+    if (!document.getElementById("confirm-modal").classList.contains("hidden")) { closeConfirmModal(null); return true; }
     if (ktipStage) { closeKeytips(); return true; }
     if (cmdBox.classList.contains("open")) { closeCmdPalette(); return true; }
     if (dMenu.classList.contains("open")) { closeDisplayMenu(); return true; }
@@ -2875,5 +2996,483 @@ function renderDocInfoPanel() {
 
   renderRecents();
   renderDocInfoPanel();
+})();
+
+/* ====================================================================
+ * Native Microsoft Office 2024 desktop experience
+ * - Frameless single title bar: min/max/close, drag & double-click maximize,
+ *   unsaved-changes close prompt (Save / Don't Save / Cancel)
+ * - Customizable Quick Access Toolbar (dropdown + right-click on ribbon/QAT)
+ * - Backstage Save As (Ctrl+Shift+S / F12) & Backstage Print with preview (Ctrl+P)
+ * - Right-click status bar customization
+ * ==================================================================== */
+(function initNativeOfficeExperience() {
+  const isDesktop = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
+  const appWin = () => { try { return getCurrentWindow(); } catch { return null; } };
+  const win = appWin();
+
+  /* ---------- 1. Window controls, dragging & close confirmation ---------- */
+  const syncMaxBtn = async () => {
+    const use = document.getElementById("win-max-use");
+    const btn = document.getElementById("win-max");
+    if (!win || !isDesktop()) return;
+    try {
+      const max = await win.isMaximized();
+      if (use) use.setAttribute("href", max ? "#i-restore" : "#i-max");
+      btn.title = max ? "向下还原" : "最大化";
+      btn.setAttribute("aria-label", max ? "向下还原" : "最大化");
+      document.body.classList.toggle("win-maximized", !!max);
+    } catch {}
+  };
+  const toggleMaxWindow = async () => {
+    if (!win || !isDesktop()) { setStatus("窗口最大化/还原在桌面窗口中生效"); return; }
+    try {
+      const max = await win.isMaximized();
+      if (max) await win.unmaximize(); else await win.maximize();
+      await syncMaxBtn();
+    } catch (e) { console.warn("toggle maximize failed", e); }
+  };
+  document.getElementById("win-min").onclick = () => {
+    if (win && isDesktop()) win.minimize().catch(() => {});
+    else setStatus("最小化窗口（桌面模式可用）");
+  };
+  document.getElementById("win-max").onclick = () => { toggleMaxWindow(); };
+  window.addEventListener("resize", () => { setTimeout(syncMaxBtn, 60); });
+  setTimeout(syncMaxBtn, 200);
+
+  const titlebar = document.getElementById("titlebar");
+  const onDragSurface = (t) => !(t && t.closest && t.closest("button, input, textarea, select, a, .fluent-dropdown, .tb-office-search"));
+  titlebar.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !onDragSurface(e.target) || !win || !isDesktop()) return;
+    try { win.startDragging().catch(() => {}); } catch {}
+  });
+  titlebar.addEventListener("dblclick", (e) => {
+    if (!onDragSurface(e.target)) return;
+    toggleMaxWindow();
+  });
+
+  let closeInFlight = false;
+  const performDestroyWindow = async () => {
+    if (win && isDesktop()) {
+      try { await win.destroy(); } catch { await win.close().catch(() => {}); }
+    } else {
+      window.dispatchEvent(new CustomEvent("pdfstudio:window-closed"));
+      setStatus("窗口已关闭（浏览器预览模拟）");
+    }
+  };
+  async function requestCloseWindow() {
+    if (closeInFlight) return false;
+    closeInFlight = true;
+    try {
+      if (S.dirty) {
+        const docName = S.filePath ? S.filePath.split(/[\\/]/).pop() : "未命名 PDF";
+        const choice = await openConfirmModal({
+          title: "PDF Studio",
+          message: `是否保存对“${docName}”所做的更改？\n如果不保存，所做的更改将会丢失。`,
+          buttons: [
+            { label: "保存", value: "save", primary: true },
+            { label: "不保存", value: "discard" },
+            { label: "取消", value: "cancel" },
+          ],
+        });
+        if (choice === "save") {
+          const ok = await doSave(false);
+          if (!ok) return false;
+        } else if (choice !== "discard") {
+          return false;
+        }
+      }
+      await performDestroyWindow();
+      return true;
+    } finally {
+      closeInFlight = false;
+    }
+  }
+  document.getElementById("win-close").onclick = requestCloseWindow;
+  if (win && isDesktop() && typeof win.onCloseRequested === "function") {
+    win.onCloseRequested((evt) => {
+      evt.preventDefault();
+      requestCloseWindow();
+    }).catch(() => {});
+  }
+
+  /* ---------- 2. Quick Access Toolbar customization ---------- */
+  const qatEl = document.getElementById("qat");
+  const qatDropBtn = document.getElementById("qat-dropdown");
+  const qatMenu = document.getElementById("qat-menu");
+  const DEFAULT_QAT = ["btn-save", "btn-undo", "btn-redo", "btn-qat-open", "btn-qat-print"];
+  const QAT_MENU_CANDIDATES = [
+    ...DEFAULT_QAT, "btn-save-as", "btn-rot-cw", "btn-rot-ccw", "btn-merge", "btn-ocr", "btn-encrypt-save",
+    "btn-watermark", "btn-split", "btn-extract", "btn-zoom-in", "btn-zoom-out", "btn-fit", "btn-pdfa", "btn-optimize",
+  ];
+  const QAT_LABELS = { "btn-save": "保存", "btn-undo": "撤销", "btn-redo": "重做", "btn-qat-open": "打开 PDF", "btn-qat-print": "打印" };
+  const originalQatNodes = {};
+  // Parking container keeps removed original nodes in the DOM so $("#btn-undo") etc. never return null.
+  const qatParking = document.createElement("div");
+  qatParking.id = "qat-parking";
+  qatParking.hidden = true;
+  document.body.appendChild(qatParking);
+  DEFAULT_QAT.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) { originalQatNodes[id] = el; el.dataset.qatBase = "1"; }
+  });
+  qatEl.querySelectorAll(".qat-sep").forEach((s) => s.remove());
+
+  function qatInfo(id) {
+    const src = document.getElementById(id);
+    if (!src) return null;
+    const rawLabel = QAT_LABELS[id] || (src.querySelector("span:not(.mi-check)")?.textContent || src.textContent || "").trim() || src.title;
+    const label = rawLabel.replace(/\s*\(.*?\)\s*$/, "").trim() || id;
+    const href = src.querySelector("use")?.getAttribute("href") || "#i-filepdf";
+    return { id, label, href };
+  }
+  const validQatId = (id) => typeof id === "string" && !!qatInfo(id);
+
+  let qatIds = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem("pdfstudio-qat-items") || "null");
+    if (Array.isArray(saved)) qatIds = saved.filter(validQatId);
+  } catch {}
+  if (!qatIds) qatIds = [...DEFAULT_QAT];
+
+  const saveQatIds = () => { try { localStorage.setItem("pdfstudio-qat-items", JSON.stringify(qatIds)); } catch {} };
+  const isQatAdded = (id) => qatIds.includes(id);
+  const setQatAdded = (id, on) => {
+    if (!validQatId(id)) return;
+    if (on && !qatIds.includes(id)) qatIds.push(id);
+    if (!on) qatIds = qatIds.filter((x) => x !== id);
+    saveQatIds();
+    renderQat();
+  };
+
+  function renderQat() {
+    while (qatEl.firstChild) qatEl.removeChild(qatEl.firstChild);
+    qatIds.forEach((id) => {
+      if (originalQatNodes[id]) {
+        qatEl.appendChild(originalQatNodes[id]);
+        return;
+      }
+      const info = qatInfo(id);
+      if (!info) return;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "qbtn qat-proxy-btn";
+      b.dataset.qatProxy = id;
+      b.title = info.label;
+      b.setAttribute("aria-label", info.label);
+      b.innerHTML = `<svg class="ic"><use href="${info.href}"/></svg>`;
+      b.addEventListener("click", () => {
+        const target = document.getElementById(id);
+        if (target && !target.disabled) target.click();
+      });
+      qatEl.appendChild(b);
+    });
+    Object.entries(originalQatNodes).forEach(([id, el]) => {
+      if (!qatIds.includes(id) && el.parentElement !== qatParking) qatParking.appendChild(el);
+    });
+    syncQatMenuChecks();
+  }
+
+  function renderQatMenuItems() {
+    const box = document.getElementById("qat-menu-items");
+    box.innerHTML = "";
+    QAT_MENU_CANDIDATES.filter(validQatId).forEach((id) => {
+      const info = qatInfo(id);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitemcheckbox");
+      b.dataset.qatToggle = id;
+      b.innerHTML = `<svg class="ic"><use href="${info.href}"/></svg><span></span><span class="mi-check"></span>`;
+      b.querySelector("span").textContent = info.label;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setQatAdded(id, !isQatAdded(id));
+      });
+      box.appendChild(b);
+    });
+    syncQatMenuChecks();
+  }
+  function syncQatMenuChecks() {
+    document.querySelectorAll("#qat-menu-items [data-qat-toggle]").forEach((b) => {
+      const on = isQatAdded(b.dataset.qatToggle);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      const chk = b.querySelector(".mi-check");
+      if (chk) chk.textContent = on ? "✓" : "";
+    });
+  }
+
+  const openQatMenu = (x, y) => {
+    renderQatMenuItems();
+    qatMenu.classList.add("open");
+    qatDropBtn.classList.add("active");
+    qatDropBtn.setAttribute("aria-expanded", "true");
+    const mw = qatMenu.offsetWidth || 272;
+    const mh = qatMenu.offsetHeight || 420;
+    qatMenu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + "px";
+    qatMenu.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + "px";
+  };
+  const closeQatMenu = () => {
+    qatMenu.classList.remove("open");
+    qatDropBtn.classList.remove("active");
+    qatDropBtn.setAttribute("aria-expanded", "false");
+  };
+  qatDropBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (qatMenu.classList.contains("open")) closeQatMenu();
+    else { const r = qatDropBtn.getBoundingClientRect(); openQatMenu(r.left, r.bottom + 4); }
+  };
+  qatMenu.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", (e) => {
+    if (qatMenu.classList.contains("open") && !qatMenu.contains(e.target) && !qatDropBtn.contains(e.target)) closeQatMenu();
+  });
+  window.addEventListener("blur", closeQatMenu);
+
+  document.getElementById("qat-menu-reset").onclick = (e) => {
+    e.stopPropagation();
+    qatIds = [...DEFAULT_QAT];
+    saveQatIds();
+    renderQat();
+    closeQatMenu();
+    setStatus("快速访问工具栏已重置为默认命令");
+  };
+  const hideQatFromMenu = () => {
+    qatEl.classList.add("hidden");
+    const lbl = document.querySelector("#btn-toggle-qat span");
+    if (lbl) lbl.textContent = "显示快速访问工具栏";
+    try { localStorage.setItem("pdfstudio-qat-hidden", "1"); } catch {}
+    closeQatMenu();
+  };
+  document.getElementById("qat-menu-hide").onclick = (e) => { e.stopPropagation(); hideQatFromMenu(); };
+  document.getElementById("opt-customize-qat").onclick = () => {
+    if (UI.closeBackstage) UI.closeBackstage();
+    setTimeout(() => { const r = qatDropBtn.getBoundingClientRect(); openQatMenu(r.left, r.bottom + 4); }, 30);
+  };
+
+  // Expose Escape handling for QAT dropdown through the shared Escape chain.
+  const prevEsc = UI.handleEscape;
+  UI.handleEscape = () => {
+    if (qatMenu.classList.contains("open")) { closeQatMenu(); return true; }
+    return prevEsc ? prevEsc() : false;
+  };
+
+  // Ribbon right-click -> Add/Remove from QAT (native Office behavior)
+  const ribbonToQatId = (id) => (id === "btn-open" ? "btn-qat-open" : id === "btn-print" ? "btn-qat-print" : id);
+  const showCustomCtx = (x, y, build) => {
+    if (!UI.ctxMenuEl || !UI.ctxShowAt) return;
+    UI.ctxHide && UI.ctxHide();
+    UI.ctxMenuEl.innerHTML = "";
+    build(UI.ctxMenuEl, UI.ctxAddItem, UI.ctxAddSep);
+    UI.ctxShowAt(x, y);
+  };
+  document.querySelectorAll(".rpanel button.rbig[id], .rpanel button.rsm[id]").forEach((btn) => {
+    btn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const qid = ribbonToQatId(btn.id);
+      if (!qatInfo(qid)) return;
+      showCustomCtx(e.clientX, e.clientY, (menu, item, sep) => {
+        if (isQatAdded(qid)) {
+          menu.appendChild(item("从快速访问工具栏中删除", () => setQatAdded(qid, false), "close"));
+        } else {
+          menu.appendChild(item("添加到快速访问工具栏", () => {
+            setQatAdded(qid, true);
+            if (qatEl.classList.contains("hidden")) {
+              qatEl.classList.remove("hidden");
+              try { localStorage.setItem("pdfstudio-qat-hidden", "0"); } catch {}
+            }
+          }, "plus"));
+        }
+        sep();
+        menu.appendChild(item("折叠 / 展开功能区", () => document.getElementById("ribbon-toggle").click(), "ribbon", "Ctrl+F1"));
+        menu.appendChild(item("功能区显示选项…", () => document.getElementById("ribbon-display-btn").click(), "ribbon"));
+        menu.appendChild(item("自定义功能区…", () => { if (UI.openBackstagePage) UI.openBackstagePage("options"); }, "settings"));
+      });
+    });
+  });
+  qatEl.addEventListener("contextmenu", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = b.dataset.qatProxy || b.id;
+    showCustomCtx(e.clientX, e.clientY, (menu, item, sep) => {
+      menu.appendChild(item("从快速访问工具栏中删除", () => setQatAdded(id, false), "close"));
+      sep();
+      menu.appendChild(item("自定义快速访问工具栏…", () => { const r = qatDropBtn.getBoundingClientRect(); openQatMenu(r.left, r.bottom + 4); }, "settings"));
+    });
+  });
+
+  renderQat();
+
+  /* ---------- 3. Backstage Save As bindings ---------- */
+  UI.prepareSaveAs = prepareSaveAsPage;
+  const syncSaveMode = () => { document.getElementById("save-mode").value = document.getElementById("sa-mode").value; };
+  document.getElementById("sa-mode").addEventListener("change", syncSaveMode);
+  const runSaveAsBrowse = async () => {
+    syncSaveMode();
+    const defaultPath = saveAsSuggestedPath(document.getElementById("sa-filename").value) || "document.pdf";
+    const p = await saveDialog({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    if (!p) return;
+    const ok = await doSave(true, p);
+    if (ok) prepareSaveAsPage();
+  };
+  document.getElementById("sa-browse").onclick = runSaveAsBrowse;
+  document.getElementById("sa-save-btn").onclick = async () => {
+    syncSaveMode();
+    const target = saveAsSuggestedPath(document.getElementById("sa-filename").value);
+    if (!target) { await runSaveAsBrowse(); return; }
+    const ok = await doSave(true, target);
+    if (ok) prepareSaveAsPage();
+  };
+  document.getElementById("sa-encrypt-btn").onclick = () => {
+    UI.closeBackstage();
+    setTimeout(() => document.getElementById("btn-encrypt-save").click(), 0);
+  };
+
+  /* ---------- 4. Backstage Print preview & range settings ---------- */
+  UI.preparePrint = () => { printPrevIdx = 0; renderPrintPreview(); };
+  let printPrevIdx = 0;
+  let printRenderSeq = 0;
+  function parsePrintSelection() {
+    const mode = document.querySelector('input[name="print-range"]:checked')?.value || "all";
+    if (!S.numPages) return [];
+    if (mode === "all") return Array.from({ length: S.numPages }, (_, i) => i + 1);
+    if (mode === "current") return [Math.max(1, Math.min(S.numPages, S.currentPage || 1))];
+    const out = new Set();
+    for (const [s, e] of parseRanges(document.getElementById("print-custom-range").value)) {
+      const lo = Math.max(1, Math.min(s, e));
+      const hi = Math.min(S.numPages, Math.max(s, e));
+      for (let p = lo; p <= hi && out.size < 5000; p++) out.add(p);
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+  async function renderPrintPreview() {
+    const pages = parsePrintSelection();
+    const copiesRaw = Number(document.getElementById("print-copies").value);
+    const copies = Math.max(1, Math.min(99, Math.floor(copiesRaw || 1)));
+    const summary = document.getElementById("print-summary");
+    const nowBtn = document.getElementById("print-now-btn");
+    const img = document.getElementById("print-preview-img");
+    const empty = document.getElementById("print-preview-empty");
+    const ind = document.getElementById("print-page-indicator");
+    if (!S.pdf) {
+      nowBtn.disabled = true;
+      summary.textContent = "请先打开要打印的 PDF。";
+      img.style.display = "none"; empty.style.display = ""; empty.textContent = "打开 PDF 后可预览";
+      ind.textContent = "-";
+      return;
+    }
+    if (!pages.length) {
+      nowBtn.disabled = true;
+      summary.textContent = "自定义范围无效或超出页数（例如 1-3, 5）。";
+      img.style.display = "none"; empty.style.display = ""; empty.textContent = "未选择可打印的页面";
+      ind.textContent = "0 / 0";
+      return;
+    }
+    nowBtn.disabled = false;
+    summary.textContent = `共 ${S.numPages} 页 · 本次打印 ${pages.length} 页 × ${copies} 份（共 ${pages.length * copies} 张）`;
+    if (printPrevIdx >= pages.length) printPrevIdx = 0;
+    if (printPrevIdx < 0) printPrevIdx = pages.length - 1;
+    const targetPage = pages[printPrevIdx];
+    ind.textContent = `第 ${printPrevIdx + 1}/${pages.length} 张（PDF 第 ${targetPage} 页）`;
+    const seq = ++printRenderSeq;
+    try {
+      const page = await S.pdf.getPage(targetPage);
+      const vp = page.getViewport({ scale: 1.2 });
+      const c = document.createElement("canvas");
+      c.width = Math.floor(vp.width);
+      c.height = Math.floor(vp.height);
+      await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+      if (seq !== printRenderSeq) return;
+      img.src = c.toDataURL("image/png");
+      img.style.display = "block";
+      empty.style.display = "none";
+    } catch (e) {
+      if (seq !== printRenderSeq) return;
+      console.warn("print preview render failed", e);
+    }
+  }
+  document.querySelectorAll('input[name="print-range"]').forEach((r) => {
+    r.addEventListener("change", () => {
+      const mode = document.querySelector('input[name="print-range"]:checked')?.value;
+      const ci = document.getElementById("print-custom-range");
+      ci.disabled = mode !== "custom";
+      if (mode === "custom") ci.focus();
+      printPrevIdx = 0;
+      renderPrintPreview();
+    });
+  });
+  let prTimer = null;
+  document.getElementById("print-custom-range").addEventListener("input", () => {
+    clearTimeout(prTimer);
+    prTimer = setTimeout(() => { printPrevIdx = 0; renderPrintPreview(); }, 180);
+  });
+  document.getElementById("print-copies").addEventListener("input", () => {
+    clearTimeout(prTimer);
+    prTimer = setTimeout(renderPrintPreview, 150);
+  });
+  document.getElementById("print-prev-page").onclick = () => { printPrevIdx -= 1; renderPrintPreview(); };
+  document.getElementById("print-next-page").onclick = () => { printPrevIdx += 1; renderPrintPreview(); };
+  document.getElementById("print-now-btn").onclick = () => {
+    const pages = parsePrintSelection();
+    const copies = Number(document.getElementById("print-copies").value) || 1;
+    if (!pages.length) { setStatus("打印范围为空"); return; }
+    executePrintJob(pages, copies);
+  };
+
+  /* ---------- 5. Status bar customization (right-click) ---------- */
+  const SB_ITEMS = [
+    { key: "status", label: "状态消息", sel: "#status-text" },
+    { key: "page", label: "页码显示（点击跳转页）", sel: "#sb-page-group" },
+    { key: "engine", label: "渲染引擎指示器", sel: "#sb-engine" },
+    { key: "views", label: "页面视图切换按钮", sel: "#statusbar .sb-views" },
+    { key: "zoom", label: "缩放滑块与百分比", sel: "#statusbar .zoomctl" },
+  ];
+  let sbState = { status: true, page: true, engine: true, views: true, zoom: true };
+  try {
+    const savedSb = JSON.parse(localStorage.getItem("pdfstudio-statusbar-items") || "null");
+    if (savedSb && typeof savedSb === "object") sbState = { ...sbState, ...savedSb };
+  } catch {}
+  const applySbState = () => {
+    SB_ITEMS.forEach(({ key, sel }) => {
+      const el = document.querySelector(sel);
+      if (el) el.hidden = sbState[key] === false;
+    });
+    try { localStorage.setItem("pdfstudio-statusbar-items", JSON.stringify(sbState)); } catch {}
+  };
+  applySbState();
+  document.getElementById("statusbar").addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showCustomCtx(e.clientX, e.clientY, (menu, item, sep) => {
+      const cap = document.createElement("div");
+      cap.className = "ctx-caption";
+      cap.textContent = "自定义状态栏";
+      menu.appendChild(cap);
+      SB_ITEMS.forEach(({ key, label }) => {
+        const b = item(label, () => { sbState[key] = sbState[key] === false; applySbState(); });
+        const chk = document.createElement("span");
+        chk.className = "mi-checkmark";
+        chk.textContent = sbState[key] !== false ? "✓" : "";
+        b.appendChild(chk);
+        menu.appendChild(b);
+      });
+      sep();
+      menu.appendChild(item("恢复默认状态栏", () => { sbState = { status: true, page: true, engine: true, views: true, zoom: true }; applySbState(); }, "undo"));
+    });
+  });
+  document.getElementById("page-label").addEventListener("click", () => document.getElementById("btn-go-page").click());
+  document.getElementById("page-label").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); document.getElementById("btn-go-page").click(); }
+  });
+
+  // Test/debug hooks (non-enumerable-friendly plain object)
+  UI.nativeOffice = {
+    qatItems: () => [...qatIds],
+    setQatAdded,
+    requestCloseWindow,
+    syncMaxBtn,
+    parsePrintSelection,
+    sbState: () => ({ ...sbState }),
+  };
 })();
 
