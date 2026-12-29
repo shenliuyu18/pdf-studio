@@ -23,7 +23,7 @@ jobs:
       - name: Build with Tauri (NSIS)
         run: npm run tauri:build
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pdf-studio-nsis
           path: target/release/bundle/nsis/*.exe
