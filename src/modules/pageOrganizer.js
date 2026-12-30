@@ -205,13 +205,19 @@ export function initPageOrganizer(ctx) {
     const head = document.createElement("div");
     head.className = "po-head";
     const ht = document.createElement("span");
-    ht.textContent = "组织页面（点击卡片多选，支持批量旋转/删除/提取/插页/调整顺序）";
+    ht.textContent = "组织页面";
+    const sub = document.createElement("span");
+    sub.className = "po-subtitle";
+    sub.textContent = "点击卡片多选，支持批量旋转、删除、提取与调整顺序";
     const closeB = document.createElement("button");
     closeB.type = "button";
     closeB.id = "po-close";
-    closeB.textContent = "关闭";
+    closeB.className = "modal-x po-close-x";
+    closeB.title = "关闭";
+    closeB.innerHTML = '<svg class="ic"><use href="#i-close"/></svg>';
     closeB.onclick = closeOrganizer;
-    head.appendChild(ht); head.appendChild(closeB);
+    ht.className = "po-title";
+    head.appendChild(ht); head.appendChild(sub); head.appendChild(closeB);
 
     const bar = document.createElement("div");
     bar.className = "po-bar";

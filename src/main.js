@@ -24,6 +24,7 @@ import { initConvertStudio } from "./modules/convertStudio.js";
 import { initProSignTools } from "./modules/proSign.js";
 import { initActionWizard } from "./modules/actionWizard.js";
 import { initRibbonProExtras } from "./modules/ribbonProExtras.js";
+import "./styles/officePolish.css";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -130,7 +131,13 @@ function hexToRgbHexNorm(h) {
   return "#1f5fb8";
 }
 
+function hideTransientOverlays() {
+  document.getElementById("fx-tip")?.classList.remove("show");
+  document.getElementById("office-screentip")?.classList.remove("open");
+  document.getElementById("ctxmenu")?.classList.remove("open");
+}
 function openModal({ title, placeholder = "", value = "", fields = null, validate = null, extraButtons = null, okText = "确定" }) {
+  hideTransientOverlays();
   if (modalResolve) closeTextModalInternal(null);
   return new Promise((resolve) => {
     modalResolve = resolve;
@@ -359,6 +366,7 @@ function closeConfirmModal(val) {
   if (r) r(val);
 }
 function openConfirmModal({ title, message, buttons }) {
+  hideTransientOverlays();
   return new Promise((resolve) => {
     if (confirmResolve) { const prev = confirmResolve; confirmResolve = null; prev(null); }
     confirmResolve = resolve;
@@ -366,7 +374,11 @@ function openConfirmModal({ title, message, buttons }) {
     document.getElementById("cf-message").textContent = message || "";
     const box = document.getElementById("cf-actions");
     box.innerHTML = "";
-    (buttons || []).forEach((b) => {
+    const orderedButtons = (buttons || []).map((b, i) => ({ b, i })).sort((a, z) => {
+      const rank = (x) => x.b.primary ? 0 : (x.b.value === null || x.b.value === "cancel" || x.b.label === "取消" ? 2 : 1);
+      return rank(a) - rank(z) || a.i - z.i;
+    }).map((x) => x.b);
+    orderedButtons.forEach((b) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = b.primary ? "office-primary-btn" : "office-secondary-btn";
@@ -1918,7 +1930,7 @@ function refreshBookmarks() {
     requestAnimationFrame(rtabInd);
   };
   const bs = document.getElementById("backstage");
-  const openBackstage = () => { bs.classList.add("open"); document.querySelector(".rtab.file")?.classList.add("open"); };
+  const openBackstage = () => { hideTransientOverlays(); bs.classList.add("open"); document.querySelector(".rtab.file")?.classList.add("open"); };
   const closeBackstage = () => { bs.classList.remove("open"); document.querySelector(".rtab.file")?.classList.remove("open"); };
   Object.assign(UI, { activateTab, openBackstage, closeBackstage });
 
@@ -1964,6 +1976,8 @@ function refreshBookmarks() {
     if (name === "bookmarks") refreshBookmarks();
     if (name === "layers" && UI.refreshLayersPanel) UI.refreshLayersPanel();
     if (name === "attach" && UI.refreshAttachPanel) UI.refreshAttachPanel();
+    const pt = document.querySelector("#leftpanel .phead-title");
+    if (pt) pt.textContent = ({ thumbs: "页面", bookmarks: "书签", comments: "批注", layers: "图层", attach: "附件" })[name] || "导航";
   };
   document.querySelectorAll(".pnav").forEach((b) => { b.onclick = () => switchPanel(b.dataset.panel); });
   document.getElementById("btn-panel-thumbs").onclick = () => switchPanel("thumbs");
@@ -2434,7 +2448,34 @@ async function openVisibleSignForm(def) {
   });
 
   const menu = document.getElementById("ctxmenu");
-  const hideMenu = () => menu.classList.remove("open");
+  let ctxSearchRow = null, ctxSearchInput = null;
+  function resetCtxSearch() {
+    if (ctxSearchInput) ctxSearchInput.value = "";
+    for (const ch of menu.children) {
+      if (ch === ctxSearchRow) continue;
+      ch.style.display = "";
+    }
+  }
+  function ensureCtxSearch() {
+    if (!ctxSearchRow) {
+      ctxSearchRow = document.createElement("div");
+      ctxSearchRow.className = "ctx-search-row";
+      ctxSearchRow.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><input type="text" class="ctx-search-inp" placeholder="搜索菜单" aria-label="搜索菜单" />';
+      ctxSearchInput = ctxSearchRow.querySelector("input");
+      ctxSearchInput.addEventListener("input", () => {
+        const q = ctxSearchInput.value.trim().toLowerCase();
+        for (const ch of menu.children) {
+          if (ch === ctxSearchRow) continue;
+          if (ch.tagName === "BUTTON") ch.style.display = !q || ch.textContent.toLowerCase().includes(q) ? "" : "none";
+          else ch.style.display = q ? "none" : "";
+        }
+      });
+      ctxSearchInput.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); hideMenu(); } else if (e.key === "Enter") { const first = [...menu.querySelectorAll("button")].find((b) => b.style.display !== "none"); if (first) { e.preventDefault(); e.stopPropagation(); first.click(); } } });
+    }
+    menu.prepend(ctxSearchRow);
+    resetCtxSearch();
+  }
+  const hideMenu = () => { menu.classList.remove("open"); resetCtxSearch(); };
   document.addEventListener("click", (ev) => { if (!menu.contains(ev.target)) hideMenu(); });
   window.addEventListener("blur", hideMenu);
   const mkItem = (label, fn, icon, kbd) => {
@@ -2450,7 +2491,11 @@ async function openVisibleSignForm(def) {
   };
   const addSep = () => { const s = document.createElement("div"); s.className = "sep"; menu.appendChild(s); };
   const showMenuAt = (x, y) => {
+    hideTransientOverlays();
     menu.classList.add("open");
+    if (menu.querySelectorAll("button").length >= 8) ensureCtxSearch();
+    else { resetCtxSearch(); if (ctxSearchRow) ctxSearchRow.style.display = "none"; }
+    if (ctxSearchRow && menu.querySelectorAll("button").length >= 8) ctxSearchRow.style.display = "flex";
     const mw = menu.offsetWidth || 236;
     const mh = menu.offsetHeight || 300;
     menu.style.left = Math.max(6, Math.min(x, window.innerWidth - mw - 8)) + "px";
@@ -2739,6 +2784,7 @@ document.getElementById("btn-copytext").onclick = async () => {
   const show = (el) => {
     const t = el.getAttribute("title");
     if (!t) return;
+    if (document.getElementById("backstage")?.classList.contains("open") || !document.getElementById("text-modal")?.classList.contains("hidden") || !document.getElementById("confirm-modal")?.classList.contains("hidden")) return;
     el.dataset._tip = t;
     el.removeAttribute("title");
     cur = el;

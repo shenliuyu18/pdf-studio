@@ -49,7 +49,7 @@ body.select-text-mode .text-select-layer.has-geo {
 .search-results-pop .srp-head {
   padding: 6px 8px;
   font-weight: 600;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  border-bottom: 1px solid var(--border-strong);
   margin-bottom: 4px;
 }
 
@@ -67,5 +67,5 @@ body.select-text-mode .text-select-layer.has-geo {
 }
 
 .search-results-pop .srp-item:hover {
-  background: rgba(24, 90, 189, 0.1);
+  background: rgba(115, 83, 198, 0.1);
 }

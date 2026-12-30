@@ -33,7 +33,7 @@
 .pcm-other { font-size: 12px; color: var(--text-2, #666); margin-left: 12px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcm-head-actions { display: flex; gap: 8px; align-items: center; }
 .pcm-head-actions button, .pcm-bar button {
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--border-strong);
   background: var(--surface, #fff);
   color: var(--text, #1f2328);
   border-radius: 5px;
@@ -42,9 +42,9 @@
   cursor: pointer;
 }
 .pcm-head-actions button.primary, .pcm-bar button.primary {
-  background: #185abd;
+  background: var(--accent);
   color: #fff;
-  border-color: #185abd;
+  border-color: var(--accent);
 }
 .pcm-head-actions button:hover, .pcm-bar button:hover { filter: brightness(0.97); }
 .pcm-bar {
@@ -58,30 +58,30 @@
   flex-wrap: wrap;
 }
 .pcm-modes, .pcm-pagenav { display: flex; gap: 6px; align-items: center; }
-.pcm-bar button.active { background: #e3ecfa; border-color: #185abd; color: #185abd; font-weight: 600; }
+.pcm-bar button.active { background: #e3ecfa; border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 #pcm-summary { font-size: 12px; color: #333; font-weight: 600; }
 #pcm-summary.dark { color: var(--text); }
 .pcm-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 #pcm-split-view { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; flex: 1; min-height: 0; }
 .pcm-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid rgba(0,0,0,0.1); border-radius: 6px; overflow: hidden; }
-.pcm-pane-label { padding: 5px 10px; font-size: 12px; font-weight: 600; background: #eef2f8; border-bottom: 1px solid rgba(0,0,0,0.08); }
+.pcm-pane-label { padding: 5px 10px; font-size: 12px; font-weight: 600; background: #eef2f8; border-bottom: 1px solid var(--border-strong); }
 .pcm-pane-scroll { flex: 1; overflow: auto; background: #e5e8ef; text-align: center; padding: 10px; }
 .pcm-pane-scroll img { width: 100%; max-width: 100%; height: auto; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,0.14); }
 #pcm-overlay-view { flex: 1; overflow: auto; background: #e5e8ef; text-align: center; padding: 12px; }
 #pcm-overlay-view img { width: 100%; max-width: 920px; height: auto; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,0.14); }
-.pcm-legend { font-size: 12px; color: #444; background: #fff; display: inline-block; padding: 4px 12px; border-radius: 4px; margin-bottom: 8px; }
+.pcm-legend { font-size: 12px; color: var(--text-2, #555); background: #fff; display: inline-block; padding: 4px 12px; border-radius: 4px; margin-bottom: 8px; }
 #pcm-text-view { flex: 1; overflow: auto; padding: 10px 14px; }
 .pcm-hunk { border: 1px solid rgba(0,0,0,0.1); border-left: 4px solid #888; border-radius: 5px; padding: 6px 10px; margin-bottom: 8px; background: var(--surface, #fff); }
 .pcm-hunk.delete { border-left-color: #d92d20; }
 .pcm-hunk.insert { border-left-color: #16a34a; }
-.pcm-hunk.change { border-left-color: #185abd; }
+.pcm-hunk.change { border-left-color: var(--accent); }
 .pcm-hunk-meta { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
-.pcm-hunk-meta button { font-size: 11px; padding: 2px 8px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.15); background: transparent; cursor: pointer; }
+.pcm-hunk-meta button { font-size: 11px; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--border-strong); background: transparent; cursor: pointer; }
 .pcm-hunk pre { margin: 2px 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 12px; padding: 3px 6px; border-radius: 3px; }
 .pcm-hunk .old-line { background: rgba(217, 45, 32, 0.1); color: #a61b10; }
 .pcm-hunk .new-line { background: rgba(22, 163, 74, 0.1); color: #116530; }
 .pcm-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; background: var(--surface, #fff); z-index: 5; font-size: 14px; color: var(--text-2, #555); }
-.pcm-empty button { padding: 8px 18px; background: #185abd; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.pcm-empty button { padding: 8px 18px; background: var(--accent); color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; }
 
 /* Measure overlay & toolbar */
 body.measure-mode .page-canvas { cursor: crosshair !important; }
@@ -94,7 +94,7 @@ body.measure-mode .page-canvas { cursor: crosshair !important; }
   top: 178px;
   z-index: 362;
   background: var(--surface, #fff);
-  border: 1px solid rgba(0,0,0,0.16);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   box-shadow: 0 6px 22px rgba(0,0,0,0.16);
   padding: 8px 10px;
@@ -106,9 +106,9 @@ body.measure-mode .page-canvas { cursor: crosshair !important; }
 }
 #measure-bar .mb-title { font-weight: 600; font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; }
 #measure-bar .mb-modes { display: flex; flex-wrap: wrap; gap: 4px; }
-#measure-bar .mb-modes button { font-size: 11.5px; padding: 3px 7px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.14); background: transparent; cursor: pointer; }
-#measure-bar .mb-modes button.active { background: #185abd; color: #fff; border-color: #185abd; }
-#measure-bar .mb-live { font-size: 12px; color: #185abd; font-weight: 600; min-height: 18px; }
+#measure-bar .mb-modes button { font-size: 11.5px; padding: 3px 7px; border-radius: 4px; border: 1px solid var(--border-strong); background: transparent; cursor: pointer; }
+#measure-bar .mb-modes button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+#measure-bar .mb-live { font-size: 12px; color: var(--accent-text); font-weight: 600; min-height: 18px; }
 #measure-bar .mb-info { font-size: 11px; color: var(--text-2, #666); }
 #measure-bar .mb-actions { display: flex; gap: 5px; flex-wrap: wrap; }
-#measure-bar .mb-actions button { font-size: 11.5px; padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.15); background: var(--surface, #fff); cursor: pointer; }
+#measure-bar .mb-actions button { font-size: 11.5px; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border-strong); background: var(--surface, #fff); cursor: pointer; }
