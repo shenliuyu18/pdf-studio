@@ -149,11 +149,11 @@ export function initAnnotReview(ctx) {
       const sel = S.pdfAnnots.find((a) => a.id === S._selectedAnnotId);
       if (sel && sel.page === obj.pageNumber) {
         const r = dragState && dragState.moved && dragState.curRect ? dragState.curRect : sel.rect;
-        drawRectLocal(r, "#185abd", [5, 3], true);
+        drawRectLocal(r, (getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#7353c6"), [5, 3], true);
       }
     }
     if (draftRect && draftRect.page === obj.pageNumber) {
-      drawRectLocal(draftRect.rect, "#185abd", [3, 3], false);
+      drawRectLocal(draftRect.rect, (getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#7353c6"), [3, 3], false);
     }
     ctx2d.restore();
   };

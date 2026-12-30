@@ -386,7 +386,7 @@ export function initProCompareMeasure(ctx) {
       poly.setAttribute("vector-effect", "non-scaling-stroke");
       svg.appendChild(poly);
       const labelBg = document.createElementNS(ns, "rect");
-      labelBg.setAttribute("fill", "#185abd"); labelBg.setAttribute("rx", "3");
+      labelBg.setAttribute("fill", (getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#7353c6")); labelBg.setAttribute("rx", "3");
       labelBg.setAttribute("class", "measure-label-bg");
       const label = document.createElementNS(ns, "text");
       label.setAttribute("fill", "#ffffff"); label.setAttribute("font-size", "12");

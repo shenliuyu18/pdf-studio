@@ -19,12 +19,12 @@
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--border-strong);
 }
 .psm-card.psm-wide { width: min(880px, 95vw); }
 .psm-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .psm-title { font-size: 14.5px; font-weight: 600; }
-.psm-close-x { border: 1px solid rgba(0,0,0,0.15); background: var(--surface, #fff); border-radius: 4px; padding: 2px 9px; cursor: pointer; font-size: 15px; }
+.psm-close-x { border: 1px solid var(--border-strong); background: var(--surface, #fff); border-radius: 4px; padding: 2px 9px; cursor: pointer; font-size: 15px; }
 .psm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; font-size: 12.5px; }
 .psm-grid .span2 { grid-column: span 2; }
 .psm-field label { display: block; font-size: 12px; color: var(--text-2, #555); margin-bottom: 3px; }
@@ -42,23 +42,23 @@
 .psm-inline { display: flex; gap: 6px; align-items: center; }
 .psm-inline input, .psm-inline select { flex: 1; }
 .psm-body { flex: 1; overflow-y: auto; min-height: 0; }
-.psm-note { font-size: 12px; color: var(--text-2, #666); background: rgba(24, 90, 189, 0.06); border-left: 3px solid #185abd; padding: 6px 9px; border-radius: 4px; margin-bottom: 9px; line-height: 1.5; }
+.psm-note { font-size: 12px; color: var(--text-2, #666); background: rgba(115, 83, 198, 0.06); border-left: 3px solid var(--accent); padding: 6px 9px; border-radius: 4px; margin-bottom: 9px; line-height: 1.5; }
 .psm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.psm-btn { padding: 5px 12px; border-radius: 5px; border: 1px solid rgba(0,0,0,0.16); background: var(--surface, #fff); color: var(--text, #1f2328); font-size: 12px; cursor: pointer; }
-.psm-btn.primary { background: #185abd; color: #fff; border-color: #185abd; }
+.psm-btn { padding: 5px 12px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--surface, #fff); color: var(--text, #1f2328); font-size: 12px; cursor: pointer; }
+.psm-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .psm-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .psm-textarea { font-family: Consolas, "Courier New", monospace; min-height: 160px; resize: vertical; }
-.psm-out { border: 1px solid rgba(0,0,0,0.12); background: var(--surface-2, #f7f8fa); border-radius: 6px; padding: 8px 10px; font-size: 12px; max-height: 250px; overflow-y: auto; }
+.psm-out { border: 1px solid var(--border-strong); background: var(--surface-2, #f7f8fa); border-radius: 6px; padding: 8px 10px; font-size: 12px; max-height: 250px; overflow-y: auto; }
 .psm-out pre { margin: 3px 0; white-space: pre-wrap; word-break: break-word; font-family: Consolas, "Courier New", monospace; font-size: 11.5px; }
 .psm-line-ok { color: #16803c; font-weight: 600; }
 .psm-line-err { color: #d92d20; font-weight: 600; }
 .psm-line-warn { color: #b54708; }
-.pv-item { border: 1px solid rgba(0,0,0,0.12); border-left: 4px solid #16803c; border-radius: 6px; padding: 8px 11px; margin-bottom: 8px; background: var(--surface, #fff); }
+.pv-item { border: 1px solid var(--border-strong); border-left: 4px solid #16803c; border-radius: 6px; padding: 8px 11px; margin-bottom: 8px; background: var(--surface, #fff); }
 .pv-item.invalid { border-left-color: #d92d20; }
 .pv-item-top { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 13px; margin-bottom: 5px; }
 .pv-badge { font-size: 11.5px; padding: 2px 8px; border-radius: 10px; background: rgba(22, 128, 60, 0.12); color: #16803c; }
 .pv-item.invalid .pv-badge { background: rgba(217, 45, 32, 0.12); color: #d92d20; }
 .pv-kv { font-size: 12px; color: var(--text-2, #444); line-height: 1.6; }
-.jss-item { border: 1px solid rgba(0,0,0,0.12); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+.jss-item { border: 1px solid var(--border-strong); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
 .jss-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; margin-bottom: 5px; gap: 8px; }
 .jss-item pre { background: var(--surface-2, #f6f7f9); margin: 4px 0 6px; padding: 6px 8px; border-radius: 4px; font-size: 11.5px; max-height: 120px; overflow: auto; white-space: pre-wrap; word-break: break-word; }

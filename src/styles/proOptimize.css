@@ -23,18 +23,18 @@
 .ocrm-title { font-size: 14px; font-weight: 600; }
 .ocrm-body { font-size: 12.5px; line-height: 1.65; margin-bottom: 12px; }
 .ocrm-track { height: 8px; background: #e8edf5; border-radius: 6px; overflow: hidden; margin: 12px 0 8px; }
-.ocrm-fill { height: 100%; background: #185abd; width: 0%; transition: width 160ms ease; }
+.ocrm-fill { height: 100%; background: var(--accent); width: 0%; transition: width 160ms ease; }
 .ocrm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .ocrm-actions button, .ocrm-head button.ocrm-close-x {
   padding: 5px 12px;
   border-radius: 5px;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid var(--border-strong);
   background: var(--surface, #fff);
   color: var(--text, #1f2328);
   font-size: 12px;
   cursor: pointer;
 }
-.ocrm-actions button.primary { background: #185abd; color: #fff; border-color: #185abd; }
+.ocrm-actions button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .ocrm-actions button.danger { color: #b42318; border-color: rgba(180, 35, 24, 0.4); }
 .ocrm-close-x { font-size: 16px !important; padding: 2px 8px !important; }
 
@@ -42,8 +42,8 @@
 .pf-summary-bar .ok { color: #16803c; }
 .pf-summary-bar .warn { color: #b54708; }
 .pf-summary-bar .err { color: #d92d20; }
-.pf-items { flex: 1; overflow-y: auto; max-height: 54vh; border: 1px solid rgba(0,0,0,0.08); border-radius: 6px; padding: 8px; background: var(--surface-2, #f8f9fb); }
-.pf-item { padding: 7px 10px; border-left: 4px solid #16803c; background: var(--surface, #fff); border-radius: 4px; margin-bottom: 6px; border-top: 1px solid rgba(0,0,0,0.05); border-right: 1px solid rgba(0,0,0,0.05); border-bottom: 1px solid rgba(0,0,0,0.05); }
+.pf-items { flex: 1; overflow-y: auto; max-height: 54vh; border: 1px solid var(--border-strong); border-radius: 6px; padding: 8px; background: var(--surface-2, #f8f9fb); }
+.pf-item { padding: 7px 10px; border-left: 4px solid #16803c; background: var(--surface, #fff); border-radius: 4px; margin-bottom: 6px; border-top: 1px solid var(--border-strong); border-right: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); }
 .pf-item.warning { border-left-color: #d97706; }
 .pf-item.error { border-left-color: #d92d20; }
 .pf-item-top { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; }
