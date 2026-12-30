@@ -539,3 +539,65 @@ body #ribbon-tabs.peek ~ #ribbon-body .rpanel { padding-right: 118px; }
 body #ribbon-tabs.peek ~ #ribbon-body #btn-ribbon-pin {
   top: auto; bottom: 4px; right: 8px; height: 22px; font-size: 11px; padding: 0 8px; border-radius: 3px;
 }
+
+/* ============================================================
+   Professional Ribbon Layout Rhythm & Group Rebalance (PR next)
+   ============================================================ */
+body #ribbon-body .rpanel { height: 96px; min-height: 96px; padding: 4px 8px; align-items: stretch; }
+body #ribbon-body .rgroup { margin: 0; padding: 0 9px; justify-content: flex-start; }
+body #ribbon-body .rgroup:first-child { padding-left: 7px; }
+body #ribbon-body .rgroup:last-child { padding-right: 32px; }
+body #ribbon-body .rglabel {
+  margin-top: auto; height: 20px; min-height: 20px; max-height: 20px;
+  padding: 2px 20px 2px; line-height: 16px; font-size: 11.5px; font-weight: 400;
+  color: var(--text-2); letter-spacing: .1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+body #ribbon-body .rg-launcher { bottom: 1px; right: 1px; width: 18px; height: 20px; }
+body #ribbon-toggle.ribbon-collapse { right: 4px; bottom: 4px; width: 20px; height: 20px; }
+
+/* Shared 3-row stack rhythm: all columns start on row 1 at the same top baseline */
+body #ribbon-body .rgroup .rstack { justify-content: flex-start; align-self: flex-start; padding: 0; gap: 1px; margin-top: 0; }
+body #ribbon-body .rstack > .rsm {
+  width: 100%; height: 21px; min-height: 21px; line-height: 21px;
+  padding: 0 7px 0 5px; gap: 5px; justify-content: flex-start; font-size: 12px;
+}
+body #ribbon-body .rstack > .rsm > .ic { width: 15px; height: 15px; flex: 0 0 15px; }
+body #ribbon-body .rgroup .ritems.stacks-2 { align-items: flex-start; justify-content: flex-start; gap: 5px; }
+body #ribbon-body .rgroup .ritems.combo-row { align-items: flex-start; justify-content: flex-start; gap: 5px; }
+body #ribbon-body .rgroup > .ritems { align-items: flex-start; gap: 2px; }
+body #ribbon-body .rgroup .ritems.col3-stack { justify-content: flex-start; align-self: flex-start; gap: 1px; padding: 0; }
+body #ribbon-body .rgroup .ritems.col3-stack > .rrow { height: 21px; min-height: 21px; }
+body #ribbon-body .rgroup .ritems.col2 { justify-content: flex-start; align-self: flex-start; gap: 2px; padding: 0; }
+
+/* Strict CSS grid matrices for field types and data commands */
+body #ribbon-body .rgroup > .ritems.rgrid {
+  display: grid; grid-auto-flow: row; flex: 0 0 auto; align-self: flex-start;
+  align-items: center; justify-items: stretch; align-content: start;
+  column-gap: 4px; row-gap: 1px;
+}
+body #ribbon-body .rgroup > .ritems.rgrid.cols-3 { grid-template-columns: repeat(3, 80px); }
+body #ribbon-body .rgroup > .ritems.rgrid.cols-4 { grid-template-columns: repeat(4, 80px); }
+body #ribbon-body .rgroup > .ritems.rgrid.vcenter { align-content: center; align-self: stretch; height: 65px; }
+body #ribbon-body .ritems.rgrid > .rsm {
+  width: 100%; min-width: 0; height: 21px; min-height: 21px; line-height: 21px;
+  padding: 0 5px; gap: 5px; justify-content: flex-start; font-size: 12px;
+}
+body #ribbon-body .ritems.rgrid > .rsm > .ic { width: 15px; height: 15px; flex: 0 0 15px; }
+
+/* Home find group uses spare ribbon width productively without forcing wide spacing */
+body #ribbon-body .rgroup.group-find { flex: 1 1 240px; min-width: 214px; max-width: 360px; }
+body #ribbon-body .rgroup.group-find .find-items { width: 100%; min-width: 188px; }
+body #ribbon-body .rgroup.group-find .find-row.find-actions { justify-content: space-between; width: 100%; }
+
+body[data-office-theme="dark"] #ribbon-body .rglabel,
+body[data-office-theme="black"] #ribbon-body .rglabel { color: var(--text-2); }
+
+/* Compact collapsed-group placeholders so many folded groups still fit on narrow windows */
+body #ribbon-body .rcollapsed-btn {
+  width: 58px; min-width: 58px; max-width: 58px; height: 66px;
+  padding: 5px 3px 4px; margin: 0 2px; gap: 3px; overflow: hidden;
+}
+body #ribbon-body .rcollapsed-btn > .rc-ic { width: 24px; height: 24px; flex: 0 0 24px; }
+body #ribbon-body .rcollapsed-btn > .rc-lbl { max-width: 52px; gap: 2px; font-size: 11px; line-height: 14px; overflow: hidden; white-space: nowrap; }
+body #ribbon-body .rcollapsed-btn > .rc-lbl > span { max-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
+body #ribbon-body .rcollapsed-btn > .rc-lbl > .ic { width: 9px; height: 9px; flex: 0 0 9px; }

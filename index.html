@@ -252,7 +252,7 @@
 
         <!-- 页面 -->
         <section class="rpanel" data-panel="page">
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems">
               <button id="btn-rot-ccw" class="rbig"><svg class="ic"><use href="#i-rotate-ccw"/></svg><span>左旋 90°</span></button>
               <button id="btn-rot-cw" class="rbig"><svg class="ic"><use href="#i-rotate-cw"/></svg><span>右旋 90°</span></button>
@@ -269,11 +269,12 @@
               <div class="rstack">
                 <button id="btn-insert-blank" class="rsm"><svg class="ic"><use href="#i-blank"/></svg><span>插入空白页</span></button>
                 <button id="btn-insert" class="rsm"><svg class="ic duo-b"><use href="#i-plus"/></svg><span>插入 PDF</span></button>
+                <button id="btn-page-boxes-all" class="rsm" title="精确设置当前页 MediaBox/CropBox/TrimBox/BleedBox/ArtBox 五种页面框"><svg class="ic duo-y"><use href="#i-crop"/></svg><span>全部页面框</span></button>
               </div>
             </div>
             <div class="rglabel">页面管理</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems">
               <button id="btn-merge" class="rbig"><svg class="ic"><use href="#i-merge"/></svg><span>合并</span></button>
               <button id="btn-extract" class="rbig"><svg class="ic"><use href="#i-export"/></svg><span>提取页</span></button>
@@ -282,13 +283,11 @@
             </div>
             <div class="rglabel">组织</div>
           </div>
-                  <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-page-organizer" class="rbig" title="大视图组织页面（多选/移动/插页/删除）"><svg class="ic"><use href="#i-merge"/></svg><span>组织页面</span></button>
-                <button id="btn-merge-multi" class="rbig" title="合并多个本地 PDF 并自动建书签"><svg class="ic duo-b"><use href="#i-export"/></svg><span>多文件合并</span></button>
-              </div>
-              <div class="rstack">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-page-organizer" class="rbig" title="大视图组织页面（多选/移动/插页/删除）"><svg class="ic"><use href="#i-merge"/></svg><span>组织页面</span></button>
+              <button id="btn-merge-multi" class="rbig" title="合并多个本地 PDF 并自动建书签"><svg class="ic duo-b"><use href="#i-export"/></svg><span>多文件合并</span></button>
+              <div class="rstack" style="margin-left:4px">
                 <button id="btn-cropbox-pick" class="rsm" title="画布框选 CropBox 裁剪框"><svg class="ic duo-y"><use href="#i-crop"/></svg><span>CropBox框选</span></button>
                 <button id="btn-page-size" class="rsm" title="统一页面尺寸并保持纵横比"><svg class="ic"><use href="#i-fitpage"/></svg><span>统一页尺寸</span></button>
                 <button id="btn-split-spread" class="rsm" title="横向双页按中线拆分为左右两页"><svg class="ic"><use href="#i-split"/></svg><span>双页拆分</span></button>
@@ -296,17 +295,11 @@
             </div>
             <div class="rglabel">页面精编</div>
           </div>
-          <div class="rgroup">
-            <div class="ritems">
-              <button id="btn-page-boxes-all" class="rbig" title="精确设置当前页 MediaBox/CropBox/TrimBox/BleedBox/ArtBox 五种页面框"><svg class="ic duo-y"><use href="#i-crop"/></svg><span>全部页面框</span></button>
-            </div>
-            <div class="rglabel">页面框设置</div>
-          </div>
 </section>
 
         <!-- 批注 -->
         <section class="rpanel" data-panel="comment">
-          <div class="rgroup" id="annotbar">
+<div class="rgroup" id="annotbar">
             <div class="ritems">
               <button class="tool rbig" data-tool="highlight" title="高亮选中区域"><svg class="ic duo-y"><use href="#i-marker"/></svg><span>高亮</span></button>
               <button class="tool rbig" data-tool="rect"><svg class="ic"><use href="#i-rect"/></svg><span>矩形</span></button>
@@ -317,7 +310,7 @@
             </div>
             <div class="rglabel">批注工具</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems col3-stack">
               <div class="rrow swatch-strip" data-swatch-group>
                 <label class="rfield color-field" title="批注颜色"><span>颜色</span><input id="annot-color" type="color" value="#ffe066" /></label>
@@ -335,7 +328,7 @@
             </div>
             <div class="rglabel">格式</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems col2">
               <div class="rrow">
                 <label class="rfield">保存方式
@@ -351,21 +344,19 @@
             </div>
             <div class="rglabel">管理</div>
           </div>
-                  <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-annot-select" class="rbig" title="选择/移动 PDF 批注"><svg class="ic"><use href="#i-cursor"/></svg><span>选择批注</span></button>
-                <button id="btn-sticky-note" class="rbig" title="添加便签批注"><svg class="ic"><use href="#i-tag"/></svg><span>便签</span></button>
-              </div>
-              <div class="rstack">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-annot-select" class="rbig" title="选择/移动 PDF 批注"><svg class="ic"><use href="#i-cursor"/></svg><span>选择批注</span></button>
+              <button id="btn-sticky-note" class="rbig" title="添加便签批注"><svg class="ic"><use href="#i-tag"/></svg><span>便签</span></button>
+              <div class="rstack" style="margin-left:4px">
                 <button id="btn-underline" class="rsm" title="下划线批注"><svg class="ic"><use href="#i-marker"/></svg><span>下划线</span></button>
                 <button id="btn-strikeout" class="rsm" title="删除线批注"><svg class="ic"><use href="#i-line"/></svg><span>删除线</span></button>
                 <button id="btn-squiggly" class="rsm" title="波浪线批注"><svg class="ic"><use href="#i-pen"/></svg><span>波浪线</span></button>
               </div>
             </div>
-            <div class="rglabel">审阅与线条批注</div>
+            <div class="rglabel">审阅标记</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems">
               <button id="btn-ellipse" class="rbig" title="椭圆批注"><svg class="ic"><use href="#i-rect"/></svg><span>椭圆</span></button>
               <button id="btn-arrow" class="rbig" title="箭头批注"><svg class="ic"><use href="#i-line"/></svg><span>箭头</span></button>
@@ -374,7 +365,7 @@
             <div class="rglabel">图形与印章</div>
           </div>
           <div class="rgroup">
-            <div class="ritems combo-row">
+            <div class="ritems stacks-2">
               <div class="rstack">
                 <button id="btn-annot-import-xfdf" class="rsm" title="从 XFDF 文件导入批注到当前文档"><svg class="ic duo-b"><use href="#i-open"/></svg><span>导入 XFDF</span></button>
                 <button id="btn-annot-export-xfdf" class="rsm" title="将当前 PDF 批注导出为 XFDF 交换文件"><svg class="ic duo-b"><use href="#i-export"/></svg><span>导出 XFDF</span></button>
@@ -386,7 +377,7 @@
                 <button id="btn-annot-open-panel" class="rsm" title="打开左侧批注审阅面板（回复与状态管理）"><svg class="ic"><use href="#i-comment"/></svg><span>审阅面板</span></button>
               </div>
             </div>
-            <div class="rglabel">批注管理与交换</div>
+            <div class="rglabel">批注交换</div>
           </div>
 </section>
 
@@ -445,6 +436,18 @@
         <section class="rpanel" data-panel="edit">
           <div class="rgroup">
             <div class="ritems">
+              <button id="btn-true-text-edit" class="rbig" title="原位真替换 PDF 文字对象"><svg class="ic duo-b"><use href="#i-text"/></svg><span>原位改字</span></button>
+              <button id="btn-textedit" class="rbig"><svg class="ic"><use href="#i-type"/></svg><span>文本编辑</span></button>
+              <div class="rstack" style="margin-left:4px">
+                <button id="btn-edit-text" class="rsm"><svg class="ic"><use href="#i-type"/></svg><span>编辑文字</span></button>
+                <button id="btn-add-text" class="rsm"><svg class="ic duo-b"><use href="#i-plus"/></svg><span>插入文字</span></button>
+                <button id="btn-reflow" class="rsm"><svg class="ic"><use href="#i-text"/></svg><span>段落重排</span></button>
+              </div>
+            </div>
+            <div class="rglabel">文字编辑</div>
+          </div>
+<div class="rgroup">
+            <div class="ritems">
               <button id="btn-watermark" class="rbig"><svg class="ic duo-b"><use href="#i-water"/></svg><span>水印</span></button>
               <button id="btn-crop" class="rbig"><svg class="ic"><use href="#i-crop"/></svg><span>裁剪</span></button>
               <button id="btn-stamp" class="rbig"><svg class="ic duo-r"><use href="#i-stamp"/></svg><span>图片印章</span></button>
@@ -452,31 +455,14 @@
             <div class="rglabel">页面装饰</div>
           </div>
           <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-textedit" class="rbig"><svg class="ic"><use href="#i-type"/></svg><span>文本编辑</span></button>
-              </div>
-              <div class="ritems stacks-2 pad-l">
-              <div class="rstack">
-                <button id="btn-edit-text" class="rsm"><svg class="ic"><use href="#i-type"/></svg><span>编辑文字</span></button>
-                <button id="btn-reflow" class="rsm"><svg class="ic"><use href="#i-text"/></svg><span>段落重排</span></button>
-              </div>
-              <div class="rstack">
-                <button id="btn-add-text" class="rsm"><svg class="ic duo-b"><use href="#i-plus"/></svg><span>插入文字</span></button>
-                <button id="btn-whiteout" class="rsm"><svg class="ic"><use href="#i-rect"/></svg><span>白块遮盖</span></button>
-              </div>
-            </div>
-            </div>
-            <div class="rglabel">文字编辑</div>
-          </div>
-          <div class="rgroup">
             <div class="ritems">
+              <button id="btn-obj-select" class="rbig" title="选择并编辑图像与图形对象"><svg class="ic"><use href="#i-cursor"/></svg><span>对象编辑</span></button>
               <button id="btn-imageedit" class="rbig"><svg class="ic"><use href="#i-image"/></svg><span>图片编辑</span></button>
               <button id="btn-shapeedit" class="rbig"><svg class="ic"><use href="#i-rect"/></svg><span>形状编辑</span></button>
             </div>
-            <div class="rglabel">图形与图片</div>
+            <div class="rglabel">对象与图形</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="rstack">
               <button id="btn-meta" class="rsm"><svg class="ic duo-b"><use href="#i-tag"/></svg><span>元数据</span></button>
               <button id="btn-outline" class="rsm"><svg class="ic"><use href="#i-bookmark"/></svg><span>书签</span></button>
@@ -492,38 +478,33 @@
                 <button id="btn-field-check" class="rsm"><svg class="ic"><use href="#i-check"/></svg><span>复选框</span></button>
               </div>
               <div class="rstack">
-                <button id="btn-attachment" class="rsm"><svg class="ic"><use href="#i-clip"/></svg><span>附件</span></button>
-                <button id="btn-portfolio" class="rsm"><svg class="ic"><use href="#i-multi"/></svg><span>PDF 包</span></button>
-              </div>
-              <div class="rstack">
                 <button id="btn-form-fill-mode" class="rsm" title="画布内直接交互填写全部表单类型"><svg class="ic duo-b"><use href="#i-form"/></svg><span>交互填表</span></button>
                 <button id="btn-form-design-mode" class="rsm" title="全类型表单域设计器"><svg class="ic"><use href="#i-type"/></svg><span>表单设计</span></button>
+              </div>
+              <div class="rstack">
+                <button id="btn-attachment" class="rsm"><svg class="ic"><use href="#i-clip"/></svg><span>附件</span></button>
+                <button id="btn-portfolio" class="rsm"><svg class="ic"><use href="#i-multi"/></svg><span>PDF 包</span></button>
               </div>
             </div>
             <div class="rglabel">表单与附件</div>
           </div>
-                  <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-true-text-edit" class="rbig" title="原位真替换 PDF 文字对象"><svg class="ic duo-b"><use href="#i-text"/></svg><span>原位改字</span></button>
-                <button id="btn-obj-select" class="rbig" title="选择并编辑图像与图形对象"><svg class="ic"><use href="#i-cursor"/></svg><span>对象编辑</span></button>
-              </div>
+          <div class="rgroup">
+            <div class="ritems stacks-2">
               <div class="rstack">
                 <button id="btn-pro-watermark" class="rsm" title="中文高级水印（衬底/平铺）"><svg class="ic duo-b"><use href="#i-water"/></svg><span>高级水印</span></button>
-                <button id="btn-pro-hf" class="rsm" title="宏变量与三段式页眉页脚"><svg class="ic"><use href="#i-tag"/></svg><span>页眉页脚</span></button>
+                <button id="btn-whiteout" class="rsm"><svg class="ic"><use href="#i-rect"/></svg><span>白块遮盖</span></button>
+              </div>
+              <div class="rstack">
+                <button id="btn-pro-hf" class="rsm" title="宏变量与三段式页眉页脚"><svg class="ic"><use href="#i-tag"/></svg><span>高级页眉</span></button>
                 <button id="btn-bates" class="rsm" title="Bates 法律文书连续编号"><svg class="ic"><use href="#i-jump"/></svg><span>贝茨编号</span></button>
               </div>
             </div>
             <div class="rglabel">内容精修</div>
           </div>
           <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-bm-add-current" class="rbig" title="在当前页新增一个顶级书签（真实 PDF Outline）"><svg class="ic duo-b"><use href="#i-bookmark"/></svg><span>新增书签</span></button>
-              </div>
-              <div class="rstack">
-                <button id="btn-bm-open-panel" class="rsm" title="打开左侧书签面板管理多级书签树"><svg class="ic"><use href="#i-list"/></svg><span>书签面板</span></button>
-              </div>
+            <div class="ritems">
+              <button id="btn-bm-add-current" class="rbig" title="在当前页新增一个顶级书签（真实 PDF Outline）"><svg class="ic duo-b"><use href="#i-bookmark"/></svg><span>新增书签</span></button>
+              <button id="btn-bm-open-panel" class="rbig" title="打开左侧书签面板管理多级书签树"><svg class="ic"><use href="#i-list"/></svg><span>书签面板</span></button>
             </div>
             <div class="rglabel">书签管理</div>
           </div>
@@ -535,94 +516,63 @@
             <div class="ritems">
               <button id="btn-form-tab-fill" class="rbig" title="进入表单填写模式（可直接录入并保存字段值）"><svg class="ic duo-b"><use href="#i-form"/></svg><span>填写表单</span></button>
               <button id="btn-form-tab-design" class="rbig" title="进入表单设计模式（放置、移动与编辑表单域）"><svg class="ic"><use href="#i-settings"/></svg><span>设计表单</span></button>
+              <button id="btn-fd-tab-exit" class="rbig" title="退出表单填写或设计模式并刷新外观"><svg class="ic"><use href="#i-close"/></svg><span>退出模式</span></button>
             </div>
             <div class="rglabel">表单模式</div>
           </div>
           <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="rstack">
-                <button id="btn-fd-tab-text" class="rsm" title="添加文本输入域"><svg class="ic"><use href="#i-text"/></svg><span>文本域</span></button>
-                <button id="btn-fd-tab-checkbox" class="rsm" title="添加复选框"><svg class="ic duo-b"><use href="#i-check"/></svg><span>复选框</span></button>
-                <button id="btn-fd-tab-radio" class="rsm" title="添加单选按钮"><svg class="ic duo-b"><use href="#i-circle"/></svg><span>单选框</span></button>
-              </div>
-              <div class="rstack">
-                <button id="btn-fd-tab-combo" class="rsm" title="添加下拉组合框"><svg class="ic"><use href="#i-list"/></svg><span>下拉框</span></button>
-                <button id="btn-fd-tab-list" class="rsm" title="添加列表选择框"><svg class="ic"><use href="#i-list"/></svg><span>列表框</span></button>
-                <button id="btn-fd-tab-button" class="rsm" title="添加可编程动作按钮域"><svg class="ic duo-y"><use href="#i-ribbon"/></svg><span>按钮域</span></button>
-              </div>
-              <div class="rstack">
-                <button id="btn-fd-tab-signature" class="rsm" title="添加数字签名域"><svg class="ic duo-r"><use href="#i-sign"/></svg><span>签名域</span></button>
-                <button id="btn-fd-tab-exit" class="rsm" title="退出表单填写或设计模式并刷新外观"><svg class="ic"><use href="#i-close"/></svg><span>退出模式</span></button>
-                <button id="btn-fd-tab-fields" class="rsm" title="查看当前 PDF 全部表单域及类型与必填属性"><svg class="ic"><use href="#i-info"/></svg><span>域清单</span></button>
-              </div>
+            <div class="ritems rgrid cols-3">
+              <button id="btn-fd-tab-text" class="rsm" title="添加文本输入域"><svg class="ic"><use href="#i-text"/></svg><span>文本域</span></button>
+              <button id="btn-fd-tab-checkbox" class="rsm" title="添加复选框"><svg class="ic duo-b"><use href="#i-check"/></svg><span>复选框</span></button>
+              <button id="btn-fd-tab-radio" class="rsm" title="添加单选按钮"><svg class="ic duo-b"><use href="#i-circle"/></svg><span>单选框</span></button>
+              <button id="btn-fd-tab-combo" class="rsm" title="添加下拉组合框"><svg class="ic"><use href="#i-list"/></svg><span>下拉框</span></button>
+              <button id="btn-fd-tab-list" class="rsm" title="添加列表选择框"><svg class="ic"><use href="#i-list"/></svg><span>列表框</span></button>
+              <button id="btn-fd-tab-button" class="rsm" title="添加可编程动作按钮域"><svg class="ic duo-y"><use href="#i-ribbon"/></svg><span>按钮域</span></button>
+              <button id="btn-fd-tab-signature" class="rsm" title="添加数字签名域"><svg class="ic duo-r"><use href="#i-sign"/></svg><span>签名域</span></button>
+              <button id="btn-fd-tab-fields" class="rsm" title="查看当前 PDF 全部表单域及类型与必填属性"><svg class="ic"><use href="#i-info"/></svg><span>域清单</span></button>
+              <button id="btn-fd-tab-props" class="rsm" title="编辑当前选中表单域的名称、选项、必填与属性"><svg class="ic"><use href="#i-settings"/></svg><span>域属性</span></button>
             </div>
             <div class="rglabel">表单域类型</div>
           </div>
           <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="rstack">
-                <button id="btn-fd-tab-props" class="rsm" title="编辑当前选中表单域的名称、选项、必填与属性"><svg class="ic"><use href="#i-settings"/></svg><span>域属性</span></button>
-                <button id="btn-fd-tab-delete" class="rsm" title="删除当前选中的表单域"><svg class="ic"><use href="#i-trash"/></svg><span>删除域</span></button>
-                <button id="btn-fd-tab-order" class="rsm" title="按点击顺序设置 Tab 切换顺序"><svg class="ic"><use href="#i-jump"/></svg><span>Tab 顺序</span></button>
-              </div>
-              <div class="rstack">
-                <button id="btn-form-data-import" class="rsm" title="从 XFDF/XML 或 CSV 文件批量导入表单数据"><svg class="ic duo-b"><use href="#i-open"/></svg><span>导入数据</span></button>
-                <button id="btn-form-data-export" class="rsm" title="导出表单数据为 XFDF 或 CSV 文件"><svg class="ic duo-g"><use href="#i-export"/></svg><span>导出数据</span></button>
-                <button id="btn-form-reset" class="rsm" title="将所有表单域恢复为默认值"><svg class="ic"><use href="#i-undo"/></svg><span>重置表单</span></button>
-              </div>
-              <div class="rstack">
-                <button id="btn-form-check-required" class="rsm" title="检查未填写的必填项并高亮提示"><svg class="ic duo-g"><use href="#i-verify"/></svg><span>检查必填</span></button>
-                <button id="btn-form-legacy-fill" class="rsm" title="通过名称=值参数对话框批量填写字段"><svg class="ic"><use href="#i-pen"/></svg><span>批量赋值</span></button>
-                <button id="btn-form-legacy-add" class="rsm" title="快速添加一个文本表单域"><svg class="ic"><use href="#i-plus"/></svg><span>快速加域</span></button>
-              </div>
+            <div class="ritems rgrid cols-4 vcenter">
+              <button id="btn-fd-tab-delete" class="rsm" title="删除当前选中的表单域"><svg class="ic"><use href="#i-trash"/></svg><span>删除域</span></button>
+              <button id="btn-fd-tab-order" class="rsm" title="按点击顺序设置 Tab 切换顺序"><svg class="ic"><use href="#i-jump"/></svg><span>Tab 顺序</span></button>
+              <button id="btn-form-check-required" class="rsm" title="检查未填写的必填项并高亮提示"><svg class="ic duo-g"><use href="#i-verify"/></svg><span>检查必填</span></button>
+              <button id="btn-form-reset" class="rsm" title="将所有表单域恢复为默认值"><svg class="ic"><use href="#i-undo"/></svg><span>重置表单</span></button>
+              <button id="btn-form-data-import" class="rsm" title="从 XFDF/XML 或 CSV 文件批量导入表单数据"><svg class="ic duo-b"><use href="#i-open"/></svg><span>导入数据</span></button>
+              <button id="btn-form-data-export" class="rsm" title="导出表单数据为 XFDF 或 CSV 文件"><svg class="ic duo-g"><use href="#i-export"/></svg><span>导出数据</span></button>
+              <button id="btn-form-legacy-fill" class="rsm" title="通过名称=值参数对话框批量填写字段"><svg class="ic"><use href="#i-pen"/></svg><span>批量赋值</span></button>
+              <button id="btn-form-legacy-add" class="rsm" title="快速添加一个文本表单域"><svg class="ic"><use href="#i-plus"/></svg><span>快速加域</span></button>
             </div>
             <div class="rglabel">数据与校验</div>
           </div>
-        </section>
+</section>
 
         <!-- 转换 -->
         <section class="rpanel" data-panel="convert">
           <div class="rgroup">
             <div class="ritems">
               <button id="btn-ocr" class="rbig"><svg class="ic"><use href="#i-scan"/></svg><span>OCR 识别</span></button>
+              <button id="btn-ocr-batch" class="rbig" title="内置离线 Tesseract 引擎后台全文识别并写入隐形文本层"><svg class="ic duo-b"><use href="#i-scan"/></svg><span>全文 OCR</span></button>
               <button id="btn-export-text" class="rbig"><svg class="ic"><use href="#i-export"/></svg><span>导出文本</span></button>
               <button id="btn-copytext" class="rbig"><svg class="ic"><use href="#i-text"/></svg><span>复制本页文本</span></button>
             </div>
             <div class="rglabel">文本与识别</div>
           </div>
           <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-optimize" class="rbig"><svg class="ic"><use href="#i-optimize"/></svg><span>优化压缩</span></button>
-                <button id="btn-pdfa" class="rbig"><svg class="ic duo-g"><use href="#i-shield"/></svg><span>PDF/A</span></button>
-              </div>
-              <div class="rstack pad-l">
+            <div class="ritems">
+              <button id="btn-optimize" class="rbig"><svg class="ic"><use href="#i-optimize"/></svg><span>优化压缩</span></button>
+              <button id="btn-pdfa" class="rbig"><svg class="ic duo-g"><use href="#i-shield"/></svg><span>PDF/A</span></button>
+              <div class="rstack" style="margin-left:4px">
+                <button id="btn-adv-optimize" class="rsm" title="图像降采样与 JPEG 质量重压缩及大小对比"><svg class="ic duo-y"><use href="#i-optimize"/></svg><span>高级优化</span></button>
                 <button id="btn-pdfa-check" class="rsm"><svg class="ic"><use href="#i-verify"/></svg><span>PDF/A 自检</span></button>
-                <button id="btn-compare" class="rsm"><svg class="ic duo-b"><use href="#i-compare"/></svg><span>文档对比</span></button>
+                <button id="btn-preflight" class="rsm" title="PDF 结构与 PDF/A 规则印前预检报告"><svg class="ic duo-g"><use href="#i-verify"/></svg><span>印前预检</span></button>
               </div>
             </div>
             <div class="rglabel">优化与合规</div>
           </div>
-          <div class="rgroup">
-            <div class="ritems">
-              <button id="btn-batch" class="rbig"><svg class="ic"><use href="#i-multi"/></svg><span>批量处理</span></button>
-              <button id="btn-action-wizard" class="rbig" title="可视化编辑多步动作并批量执行（容错继续、可暂停/取消）"><svg class="ic duo-b"><use href="#i-merge"/></svg><span>动作向导</span></button>
-            </div>
-            <div class="rglabel">自动化</div>
-          </div>
-                  <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-ocr-batch" class="rbig" title="内置离线 Tesseract 引擎后台全文识别并写入隐形文本层"><svg class="ic duo-b"><use href="#i-scan"/></svg><span>全文 OCR</span></button>
-              </div>
-              <div class="rstack pad-l">
-                <button id="btn-adv-optimize" class="rsm" title="图像降采样与 JPEG 质量重压缩及大小对比"><svg class="ic duo-y"><use href="#i-optimize"/></svg><span>高级优化</span></button>
-                <button id="btn-preflight" class="rsm" title="PDF 结构与 PDF/A 规则印前预检报告"><svg class="ic duo-g"><use href="#i-verify"/></svg><span>印前预检</span></button>
-              </div>
-            </div>
-            <div class="rglabel">深度处理</div>
-          </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems">
               <button id="btn-pdf-to-docx" class="rbig" title="纯 Rust OpenXML 离线导出 Word（支持版式/流式）"><svg class="ic duo-b"><use href="#i-export"/></svg><span>转 Word</span></button>
               <button id="btn-pdf-to-xlsx" class="rbig" title="导出为多工作表 Excel 表格（数字与文本单元格）"><svg class="ic duo-g"><use href="#i-export"/></svg><span>转 Excel</span></button>
@@ -631,24 +581,30 @@
             <div class="rglabel">导出为 Office</div>
           </div>
           <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-to-pdf-from-files" class="rbig" title="批量将 Office/TXT/HTML/图片文件转换为 PDF（单文件失败继续）"><svg class="ic"><use href="#i-merge"/></svg><span>文件转 PDF</span></button>
-                <button id="btn-ofd-convert" class="rbig" title="GB/T 33190 OFD 与 PDF 双向离线转换"><svg class="ic duo-b"><use href="#i-bookmark"/></svg><span>OFD 互转</span></button>
-              </div>
-              <div class="rstack pad-l">
+            <div class="ritems">
+              <button id="btn-to-pdf-from-files" class="rbig" title="批量将 Office/TXT/HTML/图片文件转换为 PDF（单文件失败继续）"><svg class="ic"><use href="#i-merge"/></svg><span>文件转 PDF</span></button>
+              <button id="btn-ofd-convert" class="rbig" title="GB/T 33190 OFD 与 PDF 双向离线转换"><svg class="ic duo-b"><use href="#i-bookmark"/></svg><span>OFD 互转</span></button>
+              <div class="rstack" style="margin-left:4px">
                 <button id="btn-export-page-images" class="rsm" title="导出 PDF 各页为 PNG/JPG 高清图"><svg class="ic"><use href="#i-image"/></svg><span>导出页图</span></button>
                 <button id="btn-images-to-pdf" class="rsm" title="多张本地图片合成一个 PDF"><svg class="ic duo-y"><use href="#i-image"/></svg><span>图片合 PDF</span></button>
                 <button id="btn-html-txt-to-pdf" class="rsm" title="网页 URL/本地 HTML/TXT 转 PDF"><svg class="ic duo-b"><use href="#i-text"/></svg><span>网页/文本</span></button>
               </div>
             </div>
-            <div class="rglabel">互转与 OFD</div>
+            <div class="rglabel">互转与图像</div>
+          </div>
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-compare" class="rbig"><svg class="ic duo-b"><use href="#i-compare"/></svg><span>文档对比</span></button>
+              <button id="btn-batch" class="rbig"><svg class="ic"><use href="#i-multi"/></svg><span>批量处理</span></button>
+              <button id="btn-action-wizard" class="rbig" title="可视化编辑多步动作并批量执行（容错继续、可暂停/取消）"><svg class="ic duo-b"><use href="#i-merge"/></svg><span>动作向导</span></button>
+            </div>
+            <div class="rglabel">对比与自动化</div>
           </div>
 </section>
 
         <!-- 保护 -->
         <section class="rpanel" data-panel="protect">
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems combo-row">
               <div class="ritems">
                 <button id="btn-encrypt-save" class="rbig"><svg class="ic duo-gold"><use href="#i-lock"/></svg><span>加密保存</span></button>
@@ -664,25 +620,20 @@
           </div>
           <div class="rgroup">
             <div class="ritems">
-              <button id="btn-sign" class="rbig"><svg class="ic"><use href="#i-sign"/></svg><span>数字签署</span></button>
-              <button id="btn-verify" class="rbig"><svg class="ic"><use href="#i-verify"/></svg><span>验签</span></button>
-              <button id="btn-visiblesign" class="rbig"><svg class="ic"><use href="#i-sign"/></svg><span>可见签名</span></button>
-            </div>
-            <div class="rglabel">签名与验证</div>
-          </div>
-                  <div class="rgroup">
-            <div class="ritems">
               <button id="btn-pades-sign" class="rbig" title="使用 Windows CNG 证书库或 PFX 私钥进行 PAdES 增量数字签名"><svg class="ic duo-b"><use href="#i-sign"/></svg><span>PAdES 签名</span></button>
+              <button id="btn-sign" title="快速数字签署（基础签名）" class="rbig"><svg class="ic"><use href="#i-sign"/></svg><span>数字签署</span></button>
+              <button id="btn-visiblesign" class="rbig"><svg class="ic"><use href="#i-sign"/></svg><span>可见签名</span></button>
+              <button id="btn-verify" title="验证文档内嵌数字签名的完整性与有效性" class="rbig"><svg class="ic"><use href="#i-verify"/></svg><span>验签</span></button>
               <button id="btn-pades-verify" class="rbig" title="验证 PDF 内嵌数字签名的签名数学与字节完整性"><svg class="ic duo-g"><use href="#i-verify"/></svg><span>签名验证</span></button>
             </div>
-            <div class="rglabel">证书数字签名</div>
+            <div class="rglabel">数字签名</div>
           </div>
           <div class="rgroup">
             <div class="ritems">
               <button id="btn-js-console" class="rbig" title="在隔离 QuickJS 沙箱中运行 PDF JavaScript"><svg class="ic duo-y"><use href="#i-text"/></svg><span>JS 沙箱</span></button>
               <button id="btn-js-scripts" class="rbig" title="查看文档内嵌脚本（默认阻止）并授权沙箱运行"><svg class="ic duo-b"><use href="#i-bookmark"/></svg><span>文档脚本</span></button>
             </div>
-            <div class="rglabel">PDF JavaScript</div>
+            <div class="rglabel">脚本与沙箱</div>
           </div>
 </section>
 
@@ -693,16 +644,17 @@
               <button id="btn-view-single" class="rbig"><svg class="ic"><use href="#i-single"/></svg><span>单页</span></button>
               <button id="btn-view-continuous" class="rbig active"><svg class="ic"><use href="#i-multi"/></svg><span>连续</span></button>
               <button id="btn-view-fitpage" class="rbig"><svg class="ic"><use href="#i-fitpage"/></svg><span>整页</span></button>
+              <button id="btn-view-spread" class="rbig" title="对开双页并排显示"><svg class="ic"><use href="#i-single"/></svg><span>对开页</span></button>
             </div>
             <div class="rglabel">页面视图</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems">
               <button id="btn-native" class="rbig" title="切换 PDFium 原生渲染"><svg class="ic duo-b"><use href="#i-shield"/></svg><span>PDFium</span></button>
             </div>
             <div class="rglabel">渲染引擎</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems stacks-2">
               <div class="rstack">
                 <button id="btn-panel-thumbs" class="rsm"><svg class="ic"><use href="#i-multi"/></svg><span>缩略图</span></button>
@@ -716,13 +668,10 @@
             </div>
             <div class="rglabel">导航与图层</div>
           </div>
-                  <div class="rgroup">
-            <div class="ritems combo-row">
-              <div class="ritems">
-                <button id="btn-view-hand" class="rbig" title="抓手平移（空格键临时抓手）"><svg class="ic"><use href="#i-cursor"/></svg><span>抓手</span></button>
-                <button id="btn-view-spread" class="rbig" title="对开双页并排显示"><svg class="ic"><use href="#i-single"/></svg><span>对开页</span></button>
-              </div>
-              <div class="rstack">
+          <div class="rgroup">
+            <div class="ritems">
+              <button id="btn-view-hand" class="rbig" title="抓手平移（空格键临时抓手）"><svg class="ic"><use href="#i-cursor"/></svg><span>抓手</span></button>
+              <div class="rstack" style="margin-left:4px">
                 <button id="btn-view-rot" class="rsm" title="仅临时旋转视图，不改 PDF"><svg class="ic"><use href="#i-rotate-cw"/></svg><span>旋转视图</span></button>
                 <button id="btn-rulers" class="rsm" title="显示标尺与参考线"><svg class="ic"><use href="#i-rect"/></svg><span>标尺</span></button>
                 <button id="btn-loupe" class="rsm" title="局部放大镜 2.5x"><svg class="ic duo-b"><use href="#i-search"/></svg><span>放大镜</span></button>
@@ -730,7 +679,7 @@
             </div>
             <div class="rglabel">阅读工具</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems combo-row">
               <div class="rstack">
                 <button id="btn-pro-measure" class="rsm" title="长度/折线距离测量"><svg class="ic"><use href="#i-rect"/></svg><span>测长度</span></button>
@@ -745,7 +694,7 @@
             </div>
             <div class="rglabel">工程测量</div>
           </div>
-          <div class="rgroup">
+<div class="rgroup">
             <div class="ritems">
               <button id="btn-panel-layers" class="rbig" title="打开左侧图层面板，查看与切换图层可见性"><svg class="ic duo-b"><use href="#i-layers"/></svg><span>图层面板</span></button>
               <button id="btn-panel-attach" class="rbig" title="打开左侧附件面板，查看、提取、打开或删除嵌入附件"><svg class="ic duo-gold"><use href="#i-clip"/></svg><span>附件面板</span></button>
