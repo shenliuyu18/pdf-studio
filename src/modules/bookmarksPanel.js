@@ -33,6 +33,20 @@ export function initBookmarksPanel(ctx) {
     }
   }
 
+  async function addTopBookmark() {
+      if (!S.docId) { setStatus("请先打开 PDF"); return; }
+      const r = await openModal({
+        title: "新增书签",
+        fields: [
+          { key: "title", label: "书签标题", type: "text", value: `第 ${S.currentPage} 页`, required: true },
+          { key: "page", label: "目标页码", type: "number", value: S.currentPage, min: 1, max: S.numPages || 99999, required: true },
+        ],
+      });
+      if (!r || r.__extra || !r.title) return;
+      await runOutlineCmd("pdf_outline_add", { docId: S.docId, title: String(r.title), page: Number(r.page) || 1, parentId: null }, "已添加书签");
+  }
+  UI.bookmarkActions = { addTop: addTopBookmark };
+
   function render() {
     const box = document.getElementById("bookmarks-list");
     if (!box) return;
@@ -57,18 +71,7 @@ export function initBookmarksPanel(ctx) {
       b.onclick = (e) => { e.stopPropagation(); fn(); };
       bar.appendChild(b);
     };
-    mkBtn("+ 新增", "在当前页新增顶级书签", async () => {
-      if (!S.docId) { setStatus("请先打开 PDF"); return; }
-      const r = await openModal({
-        title: "新增书签",
-        fields: [
-          { key: "title", label: "书签标题", type: "text", value: `第 ${S.currentPage} 页`, required: true },
-          { key: "page", label: "目标页码", type: "number", value: S.currentPage, min: 1, max: S.numPages || 99999, required: true },
-        ],
-      });
-      if (!r || r.__extra || !r.title) return;
-      await runOutlineCmd("pdf_outline_add", { docId: S.docId, title: String(r.title), page: Number(r.page) || 1, parentId: null }, "已添加书签");
-    });
+    mkBtn("+ 新增", "在当前页新增顶级书签", addTopBookmark);
     mkBtn("子级", "为选中书签添加子书签", async () => {
       if (!selectedId) { setStatus("请先点击选中一个书签再添加子级"); return; }
       const r = await openModal({

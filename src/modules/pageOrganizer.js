@@ -457,4 +457,28 @@ export function initPageOrganizer(ctx) {
   bind("btn-page-size", runPageSizeDialog);
   bind("btn-split-spread", runSplitHalvesDialog);
   bind("btn-merge-multi", runMergeMultiFiles);
+  bind("btn-page-boxes-all", () => {
+    if (!S.docId) { setStatus("请先打开 PDF"); return; }
+    openPageBoxesModal([S.currentPage || 1]);
+  });
+  bind("btn-replace-pages", async () => {
+    if (!S.docId) { setStatus("请先打开 PDF"); return; }
+    const path = await ctx.openDialog({ multiple: false, filters: [{ name: "源 PDF 文件", extensions: ["pdf"] }] });
+    if (!path) return;
+    const defP = S.currentPage || 1;
+    const r = await openModal({
+      title: "从外部 PDF 替换页面（保持当前文档总页数）",
+      fields: [
+        { key: "from", label: "当前文档起始页", type: "number", value: defP, min: 1, max: S.numPages || 99999, required: true },
+        { key: "to", label: "当前文档结束页", type: "number", value: defP, min: 1, max: S.numPages || 99999, required: true },
+        { key: "other_from", label: "源 PDF 起始页", type: "number", value: 1, min: 1, max: 99999, required: true },
+      ],
+    });
+    if (!r || r.__extra) return;
+    const from = Number(r.from) || 1;
+    const to = Number(r.to) || from;
+    const otherFrom = Number(r.other_from) || 1;
+    setStatus("正在替换页面…");
+    await runPageOp("pdf_replace_pages_from_file", { docId: S.docId, otherPath: path, from, to, otherFrom }, `已用 ${path.split(/[\\/]/).pop()} 第 ${otherFrom} 页起内容替换第 ${from}–${to} 页（可撤销）`);
+  });
 }

@@ -8,6 +8,11 @@
 
 ## [Unreleased]
 
+### Added
+- **功能区对标专业级 PDF 编辑器补齐（新增「表单」主选项卡及 37 个新按钮入口）**：新增「表单」主选项卡（`表单模式` / `表单域类型` / `数据与校验` 三组）——7 类表单域（文本、复选、单选、下拉、列表、按钮、签名）一键进入放置状态（采用非切换式进入设计器，重复点击或切回表单页签不会误退出设计模式）、域属性/删除域/Tab 顺序、导入导出 XFDF/CSV 表单数据、重置表单、检查必填、域清单汇总、批量赋值与快速加域；「批注」页新增「批注管理与交换」组（导入/导出 XFDF、批注汇总 PDF、压平批注、转存会话批注、直达审阅面板）；「页面」页新增「替换页」（用另一 PDF 指定起始页替换当前页范围，纯 Rust `replace_pages` 保持总页数不变并进入结构撤销栈可撤销）与「全部页面框」（MediaBox/CropBox/TrimBox/BleedBox/ArtBox 五种精确数值设置）；「编辑」页新增「书签管理」组（新增当前页书签、书签面板）；「视图」页补齐「工程测量」（独立「测周长」「测角度」「退出测量」按钮，无需先打开浮动条再切换模式）与「图层与附件」组（一键打开图层面板与附件面板）。所有新增按钮沿用 Fluent SVG 图标体系（无 emoji 图标），自动纳入 Alt+Q 命令搜索、简化功能区、自适应折叠与右键自定义快速访问工具栏
+- **Windows 双击打开与「打开方式」关联（PDF Studio 出现在打开方式选项中且不抢占系统默认）**：NSIS 安装程序新增 `installerHooks` 自动注册（卸载时完整清理）——写入 ProgID `PDFStudio.pdf`（含 `FriendlyAppName`、图标与命令行 `"%1"`）、`HKCU\Software\Classes\.pdf\OpenWithProgids`、`Applications\pdf-studio.exe\SupportedTypes` 与 Capabilities/`RegisteredApplications`（进入 Windows 默认应用候选列表与「打开方式」对话框），并调用 `SHChangeNotify` 即时刷新；**绝不篡改当前默认 `.pdf` 处理程序**。文件后台「选项 → Windows 双击打开与文件关联」卡片支持便携/免安装场景一键「添加到打开方式 / 从打开方式移除」并实时显示注册状态与当前程序路径
+- **单实例运行与外部双击文件转发**：集成 `tauri-plugin-single-instance`（精确锁定 `2.5.5`，其余已锁定 crate 版本零升级），应用已在运行时再次双击 PDF 不再另起独立进程，第二进程将 PDF/OFD 路径（按源进程工作目录解析相对路径、过滤无效参数并去重）通过 `open-pdf-files` 事件投递到已运行主窗口并还原/聚焦窗口；若当前文档有未保存修改会先弹出确认对话框防止静默丢稿
+
 ### Fixed
 - **修复打开 PDF 后 PDFium 原生渲染与后续 IPC 卡死的真实运行缺陷**：原 `pdfium_ready` 每次调用 `new_pdfium()` 创建临时 `Pdfium` 并立即 drop，而 `pdfium-render` 的 `Drop` 会调用 `FPDF_DestroyLibrary()` 把进程级共享 PDFium 全局库销毁（mock 测试无法暴露，仅真二进制暴露）；同时多个渲染工作线程各自重复 `Pdfium::new` 且渲染时未持有全局 `PDFIUM_OP_LOCK` 存在并发调用 PDFium 风险。现 `pdfium_ready` 复用进程级单例 `shared_pdfium()`（永不销毁），全部渲染工作线程统一使用同一 `shared_pdfium()` 单例并在处理每个任务期间持有 `PDFIUM_OP_LOCK`（阻塞等待队列时不持锁），附连续 `pdfium_ready` 与渲染池出图回归测试
 

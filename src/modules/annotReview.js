@@ -450,6 +450,61 @@ export function initAnnotReview(ctx) {
   }, true);
 
   // ------------------------------------------------------------------ comments review panel
+  const reviewActions = {
+    async commitSession() {
+      if (!S.docId || !S.annots.length) { setStatus("当前没有待转存的会话批注"); return; }
+      try {
+        const res = await invoke("pdf_annots_commit_session", { docId: S.docId, annots: S.annots });
+        if (res && res.base64) {
+          S.annots = [];
+          S.undoStack = [];
+          S.redoStack = [];
+          await applyResult(res, `已将 ${res.count} 条会话批注写入 PDF 文档批注`);
+          redrawAll();
+        }
+      } catch (e) { setStatus("转存失败: " + e); }
+    },
+    async importXfdf() {
+      if (!S.docId) { setStatus("请先打开 PDF"); return; }
+      const path = await ctx.openDialog({ multiple: false, filters: [{ name: "XFDF 批注交换文件", extensions: ["xfdf", "xml"] }] });
+      if (!path) return;
+      try {
+        const b64 = await invoke("read_file_base64", { path });
+        const xml = decodeB64Text(b64);
+        const res = await invoke("pdf_annots_import_xfdf", { docId: S.docId, xml });
+        await applyResult(res, `已导入 ${res ? res.count : 0} 条批注`);
+      } catch (e) { setStatus("导入 XFDF 失败: " + e); }
+    },
+    async exportXfdf() {
+      if (!S.docId) return;
+      const path = await ctx.saveDialog({ defaultPath: "annotations.xfdf", filters: [{ name: "XFDF", extensions: ["xfdf"] }] });
+      if (!path) return;
+      try {
+        const res = await invoke("pdf_annots_export_xfdf", { docId: S.docId, path });
+        setStatus(`已导出批注到 ${path.split(/[\\/]/).pop()}（${res ? res.count : 0} 条）`);
+      } catch (e) { setStatus("导出 XFDF 失败: " + e); }
+    },
+    async exportSummary() {
+      if (!S.docId) return;
+      const path = await ctx.saveDialog({ defaultPath: "批注汇总报告.pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
+      if (!path) return;
+      try {
+        const res = await invoke("pdf_annots_export_summary", { docId: S.docId, path });
+        setStatus(`已导出批注汇总报告（${res ? res.count : 0} 条）`);
+      } catch (e) { setStatus("导出汇总失败: " + e); }
+    },
+    async flatten() {
+      if (!S.docId) return;
+      const c = await openConfirmModal({ title: "压平批注", message: "压平后批注将合并到页面内容中，不能再单独选中或编辑。确定继续吗？", buttons: [{ label: "压平", value: "yes", primary: true }, { label: "取消", value: null }] });
+      if (c !== "yes") return;
+      try {
+        const res = await invoke("pdf_flatten_annots", { docId: S.docId });
+        await applyResult(res, "批注已压平到页面内容");
+      } catch (e) { setStatus("压平失败: " + e); }
+    },
+  };
+  UI.annotReviewActions = reviewActions;
+
   function renderCommentsPanel() {
     const box = document.getElementById("comments-list");
     if (!box) return;
@@ -468,57 +523,11 @@ export function initAnnotReview(ctx) {
       b.onclick = (ev) => { ev.stopPropagation(); fn(); };
       bar.appendChild(b);
     };
-    barBtn("转存会话批注", "把未保存的会话批注写入 PDF 标准批注", async () => {
-      if (!S.docId || !S.annots.length) { setStatus("当前没有待转存的会话批注"); return; }
-      try {
-        const res = await invoke("pdf_annots_commit_session", { docId: S.docId, annots: S.annots });
-        if (res && res.base64) {
-          S.annots = [];
-          S.undoStack = [];
-          S.redoStack = [];
-          await applyResult(res, `已将 ${res.count} 条会话批注写入 PDF 文档批注`);
-          redrawAll();
-        }
-      } catch (e) { setStatus("转存失败: " + e); }
-    });
-    barBtn("导入 XFDF", "从 XFDF 文件导入批注", async () => {
-      if (!S.docId) { setStatus("请先打开 PDF"); return; }
-      const path = await ctx.openDialog({ multiple: false, filters: [{ name: "XFDF 批注交换文件", extensions: ["xfdf", "xml"] }] });
-      if (!path) return;
-      try {
-        const b64 = await invoke("read_file_base64", { path });
-        const xml = decodeB64Text(b64);
-        const res = await invoke("pdf_annots_import_xfdf", { docId: S.docId, xml });
-        await applyResult(res, `已导入 ${res ? res.count : 0} 条批注`);
-      } catch (e) { setStatus("导入 XFDF 失败: " + e); }
-    });
-    barBtn("导出 XFDF", "导出文档批注为 XFDF", async () => {
-      if (!S.docId) return;
-      const path = await ctx.saveDialog({ defaultPath: "annotations.xfdf", filters: [{ name: "XFDF", extensions: ["xfdf"] }] });
-      if (!path) return;
-      try {
-        const res = await invoke("pdf_annots_export_xfdf", { docId: S.docId, path });
-        setStatus(`已导出批注到 ${path.split(/[\\/]/).pop()}（${res ? res.count : 0} 条）`);
-      } catch (e) { setStatus("导出 XFDF 失败: " + e); }
-    });
-    barBtn("汇总 PDF", "导出批注审阅汇总报告 PDF", async () => {
-      if (!S.docId) return;
-      const path = await ctx.saveDialog({ defaultPath: "批注汇总报告.pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
-      if (!path) return;
-      try {
-        const res = await invoke("pdf_annots_export_summary", { docId: S.docId, path });
-        setStatus(`已导出批注汇总报告（${res ? res.count : 0} 条）`);
-      } catch (e) { setStatus("导出汇总失败: " + e); }
-    });
-    barBtn("压平", "将所有批注固化到页面内容（不可再单独编辑）", async () => {
-      if (!S.docId) return;
-      const c = await openConfirmModal({ title: "压平批注", message: "压平后批注将合并到页面内容中，不能再单独选中或编辑。确定继续吗？", buttons: [{ label: "压平", value: "yes", primary: true }, { label: "取消", value: null }] });
-      if (c !== "yes") return;
-      try {
-        const res = await invoke("pdf_flatten_annots", { docId: S.docId });
-        await applyResult(res, "批注已压平到页面内容");
-      } catch (e) { setStatus("压平失败: " + e); }
-    });
+    barBtn("转存会话批注", "把未保存的会话批注写入 PDF 标准批注", reviewActions.commitSession);
+    barBtn("导入 XFDF", "从 XFDF 文件导入批注", reviewActions.importXfdf);
+    barBtn("导出 XFDF", "导出文档批注为 XFDF", reviewActions.exportXfdf);
+    barBtn("汇总 PDF", "导出批注审阅汇总报告 PDF", reviewActions.exportSummary);
+    barBtn("压平", "将所有批注固化到页面内容（不可再单独编辑）", reviewActions.flatten);
     box.appendChild(bar);
 
     if (!pdfItems.length && !sess.length) {
