@@ -24,6 +24,7 @@ import { initConvertStudio } from "./modules/convertStudio.js";
 import { initProSignTools } from "./modules/proSign.js";
 import { initActionWizard } from "./modules/actionWizard.js";
 import { initRibbonProExtras } from "./modules/ribbonProExtras.js";
+import "./modules/uiMotionPolish.js";
 import "./styles/officePolish.css";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -1938,10 +1939,12 @@ function refreshBookmarks() {
     t.onclick = () => {
       if (t.dataset.tab === "file") openBackstage();
       else {
+        const wasActive = t.classList.contains("active");
+        const wasPeek = tabsBar.classList.contains("peek");
         closeBackstage();
         activateTab(t.dataset.tab);
         if (t.dataset.tab !== "annotfmt") UI.lastMainTab = t.dataset.tab;
-        if (tabsBar.classList.contains("collapsed") && UI.showPeek) UI.showPeek(true);
+        if (tabsBar.classList.contains("collapsed") && UI.showPeek) UI.showPeek(!(wasActive && wasPeek));
       }
     };
   });
@@ -3071,21 +3074,35 @@ function renderDocInfoPanel() {
     return h;
   };
   let rbAnimToken = 0;
+  let rbSettleTimer = null;
+  const scheduleRbOpenSettle = (token) => {
+    clearTimeout(rbSettleTimer);
+    rbSettleTimer = setTimeout(() => {
+      if (token === rbAnimToken && rbIsOpenVisual()) ribbonBody.style.maxHeight = "none";
+    }, 230);
+  };
   const rbAnimateTo = (targetH) => {
     const token = ++rbAnimToken;
+    clearTimeout(rbSettleTimer);
     const startH = ribbonBody.getBoundingClientRect().height;
-    if (Math.abs(startH - targetH) < 0.5) { ribbonBody.style.maxHeight = targetH + "px"; return; }
+    if (Math.abs(startH - targetH) < 0.5) {
+      ribbonBody.style.maxHeight = rbIsOpenVisual() ? "none" : "0px";
+      return;
+    }
     ribbonBody.style.transition = "none";
     ribbonBody.style.maxHeight = startH + "px";
     void ribbonBody.offsetHeight;
     ribbonBody.style.transition = "";
     requestAnimationFrame(() => {
-      if (token === rbAnimToken) ribbonBody.style.maxHeight = targetH + "px";
+      if (token !== rbAnimToken) return;
+      ribbonBody.style.maxHeight = targetH + "px";
+      if (targetH > 0) scheduleRbOpenSettle(token);
     });
   };
   const applyRibbonHeight = () => {
     if (motionReduced()) {
       rbAnimToken++;
+      clearTimeout(rbSettleTimer);
       ribbonBody.style.transition = "none";
       ribbonBody.style.maxHeight = rbIsOpenVisual() ? "none" : "0px";
       void ribbonBody.offsetHeight;
@@ -3098,10 +3115,10 @@ function renderDocInfoPanel() {
   const setPeek = (on) => {
     if (!tabsBar.classList.contains("collapsed")) on = false;
     const wasPeek = tabsBar.classList.contains("peek");
-    if (on) ribbonBody.style.top = tabsBar.getBoundingClientRect().bottom + "px";
+    if (wasPeek === on) return;
+    ribbonBody.style.top = "";
     tabsBar.classList.toggle("peek", on);
-    if (!on) ribbonBody.style.top = "";
-    if (wasPeek !== on || !tabsBar.classList.contains("collapsed")) applyRibbonHeight();
+    applyRibbonHeight();
   };
   const applyRibbonMode = (mode, persist = true) => {
     if (!["full", "tabs", "auto"].includes(mode)) mode = "full";
@@ -3133,9 +3150,26 @@ function renderDocInfoPanel() {
     if (e.target.closest(".rtab") && e.target.dataset?.tab !== "file" && !e.target.classList.contains("file")) UI.toggleRibbon();
   });
   document.getElementById("workspace").addEventListener("mousedown", () => { if (tabsBar.classList.contains("collapsed")) setPeek(false); });
-  ribbonBody.addEventListener("click", (e) => {
-    if (tabsBar.classList.contains("collapsed") && e.target.closest("button.rbig, button.rsm, button.tool")) setPeek(false);
-  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!tabsBar.classList.contains("collapsed") || !tabsBar.classList.contains("peek")) return;
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    if (ribbonBody.contains(t) || tabsBar.contains(t)) return;
+    if (t.closest("#split-menu, #simp-group-menu, #rgroup-menu, #ribbon-display-menu, #tab-export-menu, .fluent-dropdown, .modal-card")) return;
+    setPeek(false);
+  }, true);
+  document.addEventListener("click", (e) => {
+    if (!tabsBar.classList.contains("collapsed") || !tabsBar.classList.contains("peek")) return;
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    if (t.closest(".rb-caret, #ribbon-display-btn")) return;
+    const inRibbonCmd = ribbonBody.contains(t) && !!t.closest("button.rbig, button.rsm, button.tool, .swatch");
+    const inRibbonMenu = !!t.closest("#split-menu button, #simp-group-menu button, #rgroup-menu button");
+    if (inRibbonCmd || inRibbonMenu) requestAnimationFrame(() => setPeek(false));
+  }, true);
+  ribbonBody.addEventListener("change", (e) => {
+    if (tabsBar.classList.contains("collapsed") && tabsBar.classList.contains("peek") && e.target.closest("select, input")) setPeek(false);
+  }, true);
 
   // Auto-hide hover preview
   let autoTimer = null;

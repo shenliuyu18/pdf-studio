@@ -475,3 +475,67 @@ body .ff-button { border-color: var(--accent); background: var(--accent-tint); c
 body input[type="range"] { accent-color: var(--accent); }
 body .find-row input { accent-color: var(--accent); }
 body #fx-tip { z-index: 290; }
+
+
+/* ================= 8. Ribbon peek overlap root-cause fix & Office motion alignment ================= */
+/* Peek expands in normal document flow (pushes workspace smoothly) instead of fixed overlay
+   that covered left navigation tabs (y=115..146) and PDF top, causing click interception. */
+#ribbon-body {
+  transition: max-height 200ms var(--ease-standard), opacity 150ms var(--ease-standard), margin-bottom 200ms var(--ease-standard), border-color 150ms var(--ease-standard);
+}
+#ribbon-tabs.collapsed.peek ~ #ribbon-body {
+  position: relative; left: auto; right: auto; top: auto; margin-bottom: 0; z-index: 150;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .06), 0 2px 5px rgba(0, 0, 0, .07);
+}
+body #simplified-strip { animation: f2-fade-in 160ms var(--ease-decel); }
+body .rtab.ctx-tab { animation: f2-fade-in 150ms var(--ease-decel); }
+
+/* InfoBar gentle Office slide-down + fade */
+body #office-infobar { animation: f2-infobar-in 180ms var(--ease-decel); }
+@keyframes f2-infobar-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Custom pro dialog families: enter (pure CSS display flip) and exit (.rb-exiting) transitions */
+@keyframes f2-card-in { from { opacity: 0; transform: translateY(10px) scale(0.965); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes f2-card-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(6px) scale(0.975); } }
+@keyframes f2-backdrop-out { from { opacity: 1; } to { opacity: 0; } }
+
+body .pcm-modal:not(.hidden), body .awm-modal:not(.hidden), body .ocrm-modal:not(.hidden),
+body .psm-modal:not(.hidden), body #page-organizer-modal:not(.hidden) {
+  animation: f2-fade-in 150ms var(--ease-decel);
+}
+body .pcm-modal:not(.hidden) .pcm-card, body .awm-modal:not(.hidden) .awm-card,
+body .ocrm-modal:not(.hidden) .ocrm-card, body .psm-modal:not(.hidden) .psm-card,
+body #page-organizer-modal:not(.hidden) .po-box {
+  animation: f2-card-in 190ms var(--ease-decel);
+}
+
+body .pcm-modal.rb-exiting.hidden, body .awm-modal.rb-exiting.hidden, body .ocrm-modal.rb-exiting.hidden,
+body .psm-modal.rb-exiting.hidden, body #page-organizer-modal.rb-exiting.hidden {
+  display: flex !important; pointer-events: none !important;
+  animation: f2-backdrop-out 150ms var(--ease-accel) forwards !important;
+}
+body .pcm-modal.rb-exiting .pcm-card, body .awm-modal.rb-exiting .awm-card,
+body .ocrm-modal.rb-exiting .ocrm-card, body .psm-modal.rb-exiting .psm-card,
+body #page-organizer-modal.rb-exiting .po-box {
+  animation: f2-card-out 150ms var(--ease-accel) forwards !important;
+}
+
+/* Floating mini toolbars enter motion (none of these use transform centering) */
+@keyframes f2-float-bar-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+body #form-design-bar, body #form-fill-bar, body #object-edit-bar, body #measure-bar {
+  animation: f2-float-bar-in 170ms var(--ease-decel);
+}
+/* Region toolbar uses left:50% + translateX(-50%): keep X centering intact during animation */
+body #region-toolbar { animation: f2-region-bar-in 170ms var(--ease-decel); }
+@keyframes f2-region-bar-in { from { opacity: 0; transform: translateX(-50%) translateY(6px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+
+/* Annotation context menu scale/fade on each display:block */
+body #annot-ctx-menu { animation: f2-menu-pop 130ms var(--ease-decel); transform-origin: top left; }
+@keyframes f2-menu-pop { from { opacity: 0; transform: scale(0.97) translateY(-3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+
+
+/* Peek pin button placement: sit at bottom-right clear of top-row small buttons */
+body #ribbon-tabs.peek ~ #ribbon-body .rpanel { padding-right: 118px; }
+body #ribbon-tabs.peek ~ #ribbon-body #btn-ribbon-pin {
+  top: auto; bottom: 4px; right: 8px; height: 22px; font-size: 11px; padding: 0 8px; border-radius: 3px;
+}
