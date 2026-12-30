@@ -6,6 +6,7 @@
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initProStateBridge } from "./modules/proStateBridge.js";
@@ -22,6 +23,7 @@ import { initProOptimizeOcr } from "./modules/proOptimizeOcr.js";
 import { initConvertStudio } from "./modules/convertStudio.js";
 import { initProSignTools } from "./modules/proSign.js";
 import { initActionWizard } from "./modules/actionWizard.js";
+import { initRibbonProExtras } from "./modules/ribbonProExtras.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -1757,6 +1759,7 @@ initProOptimizeOcr({ ...proPanelCtx, pickRegion });
 initConvertStudio({ ...proPanelCtx, pickRegion });
 initProSignTools({ ...proPanelCtx, pickRegion });
 initActionWizard({ ...proPanelCtx, pickRegion });
+initRibbonProExtras({ ...proPanelCtx, switchPanel: (p) => { if (UI.switchPanel) UI.switchPanel(p); } });
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
   pushUndo();
@@ -1821,6 +1824,31 @@ invoke("startup_file")
     if (f) openPath(f);
   })
   .catch(() => {});
+
+// Forward double-click / Open With invocations from a second process into this running window.
+let pendingOpenForward = Promise.resolve();
+listen("open-pdf-files", (event) => {
+  const paths = Array.isArray(event.payload) ? event.payload.filter((x) => typeof x === "string" && x.length) : [];
+  if (!paths.length) return;
+  pendingOpenForward = pendingOpenForward.then(async () => {
+    const primary = paths[0];
+    if (S.dirty) {
+      const ok = await openConfirmModal({
+        title: "当前文档有未保存更改",
+        message: `双击打开「${primary.split(/[\\/]/).pop()}」将替换当前窗口中的文档，未保存的更改会丢失。可先取消并使用「另存为」。是否继续打开？`,
+        buttons: [
+          { label: "继续打开（放弃未保存更改）", value: "yes", primary: true },
+          { label: "取消", value: null },
+        ],
+      });
+      if (ok !== "yes") { setStatus("已取消打开外部文件，保留当前未保存文档"); return; }
+    }
+    await openPath(primary);
+    if (paths.length > 1) {
+      setStatus(`已打开 ${primary.split(/[\\/]/).pop()}（当前窗口为单文档视图，其余 ${paths.length - 1} 个文件请另行打开）`);
+    }
+  }).catch((e) => console.error("open-pdf-files handler failed", e));
+}).catch(() => {});
 
 /* ============================================================
    Office-style ribbon / backstage / navigation panels / view modes
@@ -1941,6 +1969,7 @@ function refreshBookmarks() {
   document.getElementById("btn-panel-thumbs").onclick = () => switchPanel("thumbs");
   document.getElementById("btn-panel-bookmarks").onclick = () => switchPanel("bookmarks");
   document.getElementById("btn-panel-comments").onclick = () => switchPanel("comments");
+  UI.switchPanel = switchPanel;
 
   const fitPage = () => {
     if (!S.pdf) return;

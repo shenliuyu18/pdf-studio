@@ -180,6 +180,45 @@ pub fn insert_pages(base: Document, other: Document, position: usize) -> Result<
     Ok(merged)
 }
 
+/// Replace pages `from..=to` (1-based inclusive) of `base` with pages from `other`
+/// starting at `other_from` (1-based). Total page count stays unchanged.
+pub fn replace_pages(base: Document, other: Document, from: u32, to: u32, other_from: u32) -> Result<Document> {
+    let b = base.get_pages().len() as u32;
+    let o = other.get_pages().len() as u32;
+    if from < 1 || from > to || to > b {
+        return Err(PdfError::msg(format!("替换目标页范围 {from}-{to} 超出当前文档页数 1..={b}")));
+    }
+    let count = to - from + 1;
+    if other_from < 1 || other_from + count - 1 > o {
+        return Err(PdfError::msg(format!(
+            "源 PDF 页数不足：需要从第 {other_from} 页起连续取 {count} 页，但源文件共 {o} 页"
+        )));
+    }
+    let mut merged = crate::ops::merge(vec![base, other])?;
+    let mut final_pages: Vec<u32> = Vec::with_capacity(b as usize);
+    for p in 1..=b {
+        if p >= from && p <= to {
+            final_pages.push(b + other_from + (p - from));
+        } else {
+            final_pages.push(p);
+        }
+    }
+    let mut order = final_pages.clone();
+    let keep_set: std::collections::BTreeSet<u32> = final_pages.iter().copied().collect();
+    for n in 1..=(b + o) {
+        if !keep_set.contains(&n) {
+            order.push(n);
+        }
+    }
+    crate::ops::reorder_pages(&mut merged, &order)?;
+    let tail: Vec<u32> = ((b as usize + 1)..=(b + o) as usize).map(|n| n as u32).collect();
+    if !tail.is_empty() {
+        crate::ops::delete_pages(&mut merged, &tail)?;
+        merged.prune_objects();
+    }
+    Ok(merged)
+}
+
 /// Split the document into one file per (from,to) inclusive page range.
 /// Returns the serialized bytes for each range.
 pub fn split(doc: &Document, ranges: &[(u32, u32)]) -> Result<Vec<Vec<u8>>> {
@@ -1325,5 +1364,73 @@ mod cjk_pro_tests {
         let content = String::from_utf8_lossy(&doc.get_page_content(doc.get_pages()[&1])).into_owned();
         assert!(content.contains("3 Tr"));
         assert!(crate::extract_text(&doc)[0].contains("隐形中文"));
+    }
+}
+
+#[cfg(test)]
+mod replace_pages_tests {
+    use lopdf::dictionary;
+    fn make_doc(labels: &[&str]) -> lopdf::Document {
+        let mut doc = lopdf::Document::with_version("1.7");
+        let mut pages = Vec::new();
+        for label in labels {
+            let content = format!("BT /F1 12 Tf 72 720 Td ({label}) Tj ET").into_bytes();
+            let stream_id = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), content));
+            let font_id = doc.add_object(lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+            let res = lopdf::dictionary! { "Font" => lopdf::dictionary! { "F1" => lopdf::Object::Reference(font_id) } };
+            let page_id = doc.add_object(lopdf::dictionary! {
+                "Type" => "Page",
+                "Contents" => lopdf::Object::Reference(stream_id),
+                "MediaBox" => lopdf::Object::Array(vec![0.into(), 0.into(), 595.into(), 842.into()]),
+                "Resources" => res,
+            });
+            pages.push(page_id);
+        }
+        let kids: Vec<lopdf::Object> = pages.iter().map(|id| lopdf::Object::Reference(*id)).collect();
+        let pages_id = doc.add_object(lopdf::dictionary! {
+            "Type" => "Pages", "Count" => pages.len() as i64, "Kids" => lopdf::Object::Array(kids)
+        });
+        for pid in &pages {
+            if let Ok(lopdf::Object::Dictionary(d)) = doc.get_object_mut(*pid) {
+                d.set("Parent", lopdf::Object::Reference(pages_id));
+            }
+        }
+        let cat = doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => lopdf::Object::Reference(pages_id) });
+        doc.trailer.set("Root", lopdf::Object::Reference(cat));
+        doc.renumber_objects();
+        doc
+    }
+
+    #[test]
+    fn replace_pages_swaps_range_with_source_slice() {
+        let base = make_doc(&["BASE1", "BASE2", "BASE3", "BASE4", "BASE5"]);
+        let other = make_doc(&["OTHER1", "OTHER2", "OTHER3", "OTHER4"]);
+        let out = super::replace_pages(base, other, 2, 3, 2).expect("replace_pages ok");
+        assert_eq!(out.get_pages().len(), 5);
+        let mut seen = Vec::new();
+        let map = out.get_pages();
+        for n in 1..=5u32 {
+            let id = map[&n];
+            let bytes = out.get_page_content(id);
+            seen.push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+        assert!(seen[0].contains("BASE1"), "{seen:?}");
+        assert!(seen[1].contains("OTHER2"), "{seen:?}");
+        assert!(seen[2].contains("OTHER3"), "{seen:?}");
+        assert!(seen[3].contains("BASE4"), "{seen:?}");
+        assert!(seen[4].contains("BASE5"), "{seen:?}");
+    }
+
+    #[test]
+    fn replace_pages_rejects_source_overrun_and_bad_range() {
+        let b1 = make_doc(&["B1", "B2", "B3"]);
+        let o1 = make_doc(&["O1", "O2"]);
+        assert!(super::replace_pages(b1, o1, 1, 2, 2).is_err());
+        let b2 = make_doc(&["B1", "B2", "B3"]);
+        let o2 = make_doc(&["O1", "O2"]);
+        assert!(super::replace_pages(b2, o2, 0, 2, 1).is_err());
+        let b3 = make_doc(&["B1", "B2", "B3"]);
+        let o3 = make_doc(&["O1", "O2"]);
+        assert!(super::replace_pages(b3, o3, 2, 5, 1).is_err());
     }
 }

@@ -18,6 +18,7 @@ mod action_wizard;
 mod cng_sign;
 mod js_sandbox;
 mod obj_edit;
+mod pdf_assoc;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use pdf_core::annotate::Annotation;
@@ -29,6 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use pdfium_render::prelude::*;
 use tauri::State;
+use tauri::{Emitter, Manager};
 
 struct AppState {
     docs: Mutex<HashMap<u64, doc_state::DocEntry>>,
@@ -2093,13 +2095,66 @@ fn pdfium_find(state: State<AppState>, doc_id: u64, query: String) -> Result<Vec
 
 #[tauri::command]
 fn startup_file() -> Option<String> {
-    std::env::args()
-        .skip(1)
-        .find(|a| !a.starts_with('-') && a.to_lowercase().ends_with(".pdf") && std::path::Path::new(a).exists())
+    extract_openable_files(&std::env::args().collect::<Vec<_>>(), &std::env::current_dir().unwrap_or_default().to_string_lossy())
+        .into_iter()
+        .next()
+}
+
+fn extract_openable_files(args: &[String], cwd: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for a in args {
+        if a.is_empty() || a.starts_with('-') {
+            continue;
+        }
+        let p = PathBuf::from(a);
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if ext != "pdf" && ext != "ofd" {
+            continue;
+        }
+        let full = if p.is_absolute() { p } else { PathBuf::from(cwd).join(p) };
+        if full.is_file() {
+            let s = full.to_string_lossy().to_string();
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn pdf_replace_pages_from_file(
+    state: State<AppState>,
+    doc_id: u64,
+    other_path: String,
+    from: u32,
+    to: u32,
+    other_from: u32,
+) -> Result<String, String> {
+    let ob = std::fs::read(&other_path).map_err(estr)?;
+    let other = pdf_core::load(&ob).map_err(estr)?;
+    let bytes = doc_bytes(&state, doc_id)?;
+    let base = pdf_core::load(&bytes).map_err(estr)?;
+    let replaced = pdf_core::pro::replace_pages(base, other, from, to, other_from).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&replaced).map_err(estr)?;
+    let mut docs = state.docs.lock().unwrap();
+    doc_state::commit_map_bytes(&mut docs, doc_id, out.clone())?;
+    Ok(encode(&out))
 }
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            let files = extract_openable_files(&args, &cwd);
+            if !files.is_empty() {
+                let _ = app.emit("open-pdf-files", files);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             docs: Mutex::new(HashMap::new()),
@@ -2259,6 +2314,10 @@ fn main() {
             aw_batch_export_csv,
             aw_list_folder_files,
             startup_file,
+            pdf_replace_pages_from_file,
+            pdf_assoc::pdf_register_open_with,
+            pdf_assoc::pdf_unregister_open_with,
+            pdf_assoc::pdf_open_with_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PDF Studio");
@@ -2897,5 +2956,28 @@ mod tests {
         let p = pdfium_engine::shared_pdfium().unwrap();
         let raw_doc = pdfium_engine::RawDoc::open(p.bindings(), &pdf_bytes, None).unwrap();
         assert_eq!(p.bindings().FPDF_GetPageCount(raw_doc.h), 1);
+    }
+
+    #[test]
+    fn extract_openable_files_resolves_cwd_and_filters_args() {
+        let dir = std::env::temp_dir().join(format!("pdfstudio_args_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("a.pdf"), b"%PDF-1.4").unwrap();
+        std::fs::write(dir.join("b.OFD"), b"ofd").unwrap();
+        std::fs::write(dir.join("c.txt"), b"txt").unwrap();
+        let cwd = dir.to_string_lossy().to_string();
+        let args = vec![
+            "C:\\app\\pdf-studio.exe".to_string(),
+            "--no-sandbox".to_string(),
+            "a.pdf".to_string(),
+            "b.OFD".to_string(),
+            "c.txt".to_string(),
+            "missing.pdf".to_string(),
+            "a.pdf".to_string(),
+        ];
+        let got = extract_openable_files(&args, &cwd);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[0].ends_with("a.pdf") && got[1].to_lowercase().ends_with("b.ofd"), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

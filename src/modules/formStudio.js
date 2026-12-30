@@ -236,6 +236,18 @@ export function initFormStudio(ctx) {
     }
   }
 
+  function checkRequired() {
+
+      const bad = fields.filter((f) => f.required && ((f.kind === "checkbox" && !f.checked) || (f.kind !== "checkbox" && !(f.value || "").trim())));
+      if (bad.length) setStatus(`有 ${bad.length} 个必填项未填写：${bad.map((b) => b.name).slice(0, 3).join("、")}`);
+      else setStatus("所有必填项均已填写");
+      document.querySelectorAll(".ff-item").forEach((el) => {
+        const name = el.dataset.fieldName;
+        const isBad = bad.some((b) => b.name === name);
+        el.classList.toggle("ff-required-empty", isBad);
+      });
+      }
+
   function buildFillBar() {
     barFill = document.createElement("div");
     barFill.id = "form-fill-bar";
@@ -252,16 +264,7 @@ export function initFormStudio(ctx) {
       b.onclick = (e) => { e.stopPropagation(); fn(); };
       barFill.appendChild(b);
     };
-    mk("ff-check-required", "检查必填", () => {
-      const bad = fields.filter((f) => f.required && ((f.kind === "checkbox" && !f.checked) || (f.kind !== "checkbox" && !(f.value || "").trim())));
-      if (bad.length) setStatus(`有 ${bad.length} 个必填项未填写：${bad.map((b) => b.name).slice(0, 3).join("、")}`);
-      else setStatus("所有必填项均已填写");
-      document.querySelectorAll(".ff-item").forEach((el) => {
-        const name = el.dataset.fieldName;
-        const isBad = bad.some((b) => b.name === name);
-        el.classList.toggle("ff-required-empty", isBad);
-      });
-    });
+    mk("ff-check-required", "检查必填", checkRequired);
     mk("ff-reset-form", "重置表单", resetForm, "将所有表单域恢复为默认值");
     mk("ff-import-data", "导入数据", importData, "从 XFDF/XML 或 CSV 导入字段值");
     mk("ff-export-data", "导出数据", exportData, "导出字段数据为 XFDF 或 CSV");
@@ -697,7 +700,7 @@ export function initFormStudio(ctx) {
   }
   document.querySelectorAll(".rtab").forEach((tb) => {
     tb.addEventListener("click", () => {
-      if (tb.dataset.tab !== "edit" && (fillMode || designMode)) {
+      if (tb.dataset.tab !== "edit" && tb.dataset.tab !== "form" && (fillMode || designMode)) {
         exitFillMode(true);
         exitDesignMode(true);
       }
@@ -715,7 +718,51 @@ export function initFormStudio(ctx) {
   });
 
   // Expose hooks for M10 JS integration and external triggers
-  UI.formFillControl = { enterFillMode, enterDesignMode, refreshFields: async () => { await loadFields(); if (fillMode) buildFillOverlays(); } };
+  async function openFillMode() { if (!fillMode) await enterFillMode(); }
+  async function openDesignMode() { if (!designMode) await enterDesignMode(); }
+  UI.formFillControl = {
+    enterFillMode,
+    enterDesignMode,
+    openFillMode,
+    openDesignMode,
+    refreshFields: async () => { await loadFields(); if (fillMode) buildFillOverlays(); },
+    importData,
+    exportData,
+    resetForm,
+    checkRequired,
+    isDesignMode: () => designMode,
+    isFillMode: () => fillMode,
+    placeFieldKind: async (kind) => {
+      await openDesignMode();
+      const b = barDesign ? barDesign.querySelector(`#fd-new-${kind}`) : null;
+      if (b) b.click(); else setStatus("表单设计栏尚未就绪，请确认已打开 PDF 后重试");
+    },
+    editSelectedProps: async () => {
+      await openDesignMode();
+      const fld = fields.find((x) => x.widgetId === selectedWidgetId);
+      if (!fld) { setStatus("请先点击页面上的表单域选中后，再点击「域属性」"); return; }
+      await openFieldProps(fld);
+    },
+    deleteSelectedField: () => {
+      if (!designMode || !barDesign) { setStatus("请先进入「设计表单」模式并点击选中一个表单域"); return; }
+      const b = barDesign.querySelector("#fd-delete");
+      if (b) b.click();
+    },
+    toggleTabOrder: async () => {
+      await openDesignMode();
+      await toggleTabPick();
+    },
+    exitMode: () => {
+      if (fillMode) { const b = document.getElementById("ff-exit"); if (b) b.click(); }
+      else if (designMode) { const b = document.getElementById("fd-exit"); if (b) b.click(); }
+      else setStatus("当前不在表单填写或设计模式中");
+    },
+    listFieldsSummary: async () => {
+      if (!S.docId) { setStatus("请先打开 PDF"); return []; }
+      await loadFields();
+      return fields.map((x) => ({ name: x.name, kindLabel: KIND_LABEL[x.kind] || x.kind, value: x.value, required: !!x.required }));
+    },
+  };
 
   const bFill = document.getElementById("btn-form-fill-mode");
   const bDes = document.getElementById("btn-form-design-mode");
