@@ -450,7 +450,116 @@ export function initAnnotReview(ctx) {
   }, true);
 
   // ------------------------------------------------------------------ comments review panel
+  const filterState = { type: "all", state: "all", q: "" };
+  let filterBarEl = null;
+  let lastTypeSig = "";
+
+  function cardTextOf(div) {
+    return [...div.querySelectorAll(".ctext")].map((el) => el.textContent || "").join(" ").toLowerCase();
+  }
+
+  function cardMatches(div) {
+    if (filterState.type !== "all" && (div.dataset.ftype || "") !== filterState.type) return false;
+    const st = div.dataset.fstate || "";
+    if (filterState.state === "none" && st) return false;
+    if (filterState.state !== "all" && filterState.state !== "none" && st !== filterState.state) return false;
+    const q = filterState.q.trim().toLowerCase();
+    if (q && !cardTextOf(div).includes(q)) return false;
+    return true;
+  }
+
+  function applyFilterToCards() {
+    const box = document.getElementById("comments-list");
+    if (!box) return;
+    const cards = [...box.querySelectorAll(".citem")];
+    let shown = 0;
+    for (const c of cards) {
+      const ok = cardMatches(c);
+      c.style.display = ok ? "" : "none";
+      if (ok) shown++;
+    }
+    let noMatch = box.querySelector(".ar-no-match");
+    if (cards.length > 0 && shown === 0) {
+      if (!noMatch) {
+        noMatch = document.createElement("div");
+        noMatch.className = "pempty ar-no-match";
+        noMatch.textContent = "没有符合当前筛选条件的批注";
+        box.appendChild(noMatch);
+      }
+    } else if (noMatch) {
+      noMatch.remove();
+    }
+    const cnt = filterBarEl && filterBarEl.querySelector(".ar-f-count");
+    if (cnt) cnt.textContent = `显示 ${shown} / ${cards.length} 条`;
+  }
+
+  function ensureFilterBar() {
+    if (filterBarEl) return filterBarEl;
+    filterBarEl = document.createElement("div");
+    filterBarEl.className = "ar-filter-bar";
+    filterBarEl.innerHTML = `
+      <div class="ar-f-row">
+        <select class="ar-f-type" aria-label="按类型筛选批注"><option value="all">全部类型</option></select>
+        <select class="ar-f-state" aria-label="按状态筛选批注">
+          <option value="all">全部状态</option>
+          <option value="none">未标记状态</option>
+          <option value="已接受">已接受</option>
+          <option value="已解决">已解决</option>
+        </select>
+      </div>
+      <div class="ar-f-row ar-f-q-row">
+        <input type="search" class="ar-f-q" placeholder="筛选批注内容…" aria-label="筛选批注内容" />
+        <button type="button" id="btn-annot-export-csv" class="ar-csv-btn" title="将批注导出为 CSV 表格（Excel 可直接打开；应用当前筛选）">导出 CSV</button>
+      </div>
+      <div class="ar-f-meta"><span class="ar-f-count"></span></div>`;
+    filterBarEl.querySelector(".ar-f-type").addEventListener("change", (e) => { filterState.type = e.target.value; applyFilterToCards(); });
+    filterBarEl.querySelector(".ar-f-state").addEventListener("change", (e) => { filterState.state = e.target.value; applyFilterToCards(); });
+    filterBarEl.querySelector(".ar-f-q").addEventListener("input", (e) => { filterState.q = e.target.value; applyFilterToCards(); });
+    filterBarEl.querySelector("#btn-annot-export-csv").addEventListener("click", (e) => { e.stopPropagation(); reviewActions.exportCsv(); });
+    return filterBarEl;
+  }
+
+  function syncTypeOptions(pdfItems) {
+    const sel = filterBarEl && filterBarEl.querySelector(".ar-f-type");
+    if (!sel) return;
+    const subs = [...new Set(pdfItems.map((i) => i.subtype).filter(Boolean))];
+    const sig = subs.join("|");
+    if (sig === lastTypeSig) return;
+    lastTypeSig = sig;
+    const cur = filterState.type;
+    sel.innerHTML = '<option value="all">全部类型</option>' + subs.map((s) => `<option value="${s}">${KIND_CN[s] || s}</option>`).join("");
+    sel.value = subs.includes(cur) ? cur : "all";
+    filterState.type = sel.value;
+  }
+
+  function itemMatchesFilter(item, pdfItems) {
+    if (filterState.type !== "all" && item.subtype !== filterState.type) return false;
+    if (filterState.state === "none" && item.state) return false;
+    if (filterState.state !== "all" && filterState.state !== "none" && (item.state || "") !== filterState.state) return false;
+    const q = filterState.q.trim().toLowerCase();
+    if (q) {
+      const reps = pdfItems.filter((r) => r.inReplyTo === item.id).map((r) => r.contents || "").join(" ");
+      const hay = `${item.contents || ""} ${item.title || ""} ${reps}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  async function exportAnnotsCsv() {
+    if (!S.docId) { setStatus("请先打开 PDF"); return; }
+    const path = await ctx.saveDialog({ defaultPath: "批注列表.csv", filters: [{ name: "CSV 表格 (Excel 可直接打开)", extensions: ["csv"] }] });
+    if (!path) return;
+    const pdfItems = Array.isArray(S.pdfAnnots) ? S.pdfAnnots : [];
+    const activeFilter = filterState.type !== "all" || filterState.state !== "all" || !!filterState.q.trim();
+    const ids = activeFilter ? pdfItems.filter((i) => !i.inReplyTo && itemMatchesFilter(i, pdfItems)).map((i) => i.id) : null;
+    try {
+      const n = await invoke("pdf_annot_export_csv", { docId: S.docId, savePath: path, ids });
+      setStatus(`已导出 ${n} 条批注到 CSV${activeFilter ? "（当前筛选结果）" : "（全部批注）"}`);
+    } catch (e) { setStatus("导出批注 CSV 失败: " + e); }
+  }
+
   const reviewActions = {
+    exportCsv: exportAnnotsCsv,
     async commitSession() {
       if (!S.docId || !S.annots.length) { setStatus("当前没有待转存的会话批注"); return; }
       try {
@@ -529,6 +638,8 @@ export function initAnnotReview(ctx) {
     barBtn("汇总 PDF", "导出批注审阅汇总报告 PDF", reviewActions.exportSummary);
     barBtn("压平", "将所有批注固化到页面内容（不可再单独编辑）", reviewActions.flatten);
     box.appendChild(bar);
+    box.appendChild(ensureFilterBar());
+    syncTypeOptions(pdfItems);
 
     if (!pdfItems.length && !sess.length) {
       const empty = document.createElement("div");
@@ -597,6 +708,8 @@ export function initAnnotReview(ctx) {
       const div = document.createElement("div");
       div.className = "citem" + (item.id === S._selectedAnnotId ? " selected-in-list" : "");
       div.dataset.annotId = item.id;
+      div.dataset.ftype = item.subtype || "";
+      div.dataset.fstate = item.state || "";
       const meta = document.createElement("div");
       meta.className = "cmeta";
       const dot = document.createElement("span");
@@ -638,6 +751,8 @@ export function initAnnotReview(ctx) {
     for (const s of sess) {
       const div = document.createElement("div");
       div.className = "citem";
+      div.dataset.ftype = s.kind || "";
+      div.dataset.fstate = "";
       const meta = document.createElement("div");
       meta.className = "cmeta";
       meta.textContent = `第 ${s.page} 页 · ${KIND_CN[s.kind] || s.kind}`;
@@ -653,6 +768,7 @@ export function initAnnotReview(ctx) {
       div.onclick = () => { if (ctx.scrollToPage) ctx.scrollToPage(s.page); };
       box.appendChild(div);
     }
+    applyFilterToCards();
   }
 
   UI._renderCommentsList = renderCommentsPanel;
