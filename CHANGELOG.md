@@ -13,6 +13,7 @@
 - **页面工具组 5 项专业小件（「页面」页签新增「页面工具」组）**：逆序页序（`pdf_reverse_pages`）、交叉间隔合并（`pdf_interleave_merge`，支持第二份倒序交错）、页面背景色（`pdf_page_background`，颜色/透明度/页码范围可调且内容流前置不盖正文）、PageLabels 页码标签（`pdf_set_page_labels` 写入真实 `/PageLabels /Nums` 罗马与数字分段）、按标题字号自动生成多级目录书签（`pdf_auto_bookmarks` 基于正文字号众数与层级字号聚类一次性写入 `/Outlines`，支持追加或替换，0 匹配不产生空提交）
 - **查找并替换文字预览向导（主页「查找」组新增「替换」）**：字面量子串查找（非正则）与替换（可留空删除匹配）及大小写开关；后端 `pdf_find_replace_preview` 预览匹配前后对照，`pdf_find_replace_apply` 在原字体编码与位置批量改写文本操作符（`edit_text_runs_batch`），全部替换合并为单次撤销快照（一次 Ctrl+Z 全恢复）
 
+- **调试桥补充非交互文档打开与批注 CSV 导出接口（供安装版非 mock 验收）**：`window.__pdfStudioDebug` 新增 `docTabs`（含 `openPathInTab(path)` 程序化路径打开新标签）与 `exportAnnotsCsv(savePath)`（支持可选显式保存路径，传字符串时跳过系统另存为对话框），便于安装版真实后端端到端测试无人工干预执行
 ### Fixed
 - **修复异步打开文档与切换标签并发时的旧结果回写（latest-wins）**：新增全局视图代次 `_docViewEpoch` 与标签切换序号 `switchSeq` 交叉失效机制，覆盖 `openPath`/`loadDocument`/`applyLoadedPdf`/`refreshBytes` 与标签切换异步节点，快速连开或连点切换（A→B→A）时过期结果直接丢弃，不再出现标题栏或状态栏残留上一标签文档信息
 
