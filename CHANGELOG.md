@@ -15,6 +15,7 @@
 
 - **调试桥补充非交互文档打开与批注 CSV 导出接口（供安装版非 mock 验收）**：`window.__pdfStudioDebug` 新增 `docTabs`（含 `openPathInTab(path)` 程序化路径打开新标签）与 `exportAnnotsCsv(savePath)`（支持可选显式保存路径，传字符串时跳过系统另存为对话框），便于安装版真实后端端到端测试无人工干预执行
 ### Fixed
+- **`exportCsv` 批注导出接口返回实际导出行数**：`exportAnnotsCsv(savePath)` 在写盘后返回后端写入的批注行数 `n`，与后端 `pdf_annot_export_csv` 结果一致，便于调用方校验导出数量
 - **修复异步打开文档与切换标签并发时的旧结果回写（latest-wins）**：新增全局视图代次 `_docViewEpoch` 与标签切换序号 `switchSeq` 交叉失效机制，覆盖 `openPath`/`loadDocument`/`applyLoadedPdf`/`refreshBytes` 与标签切换异步节点，快速连开或连点切换（A→B→A）时过期结果直接丢弃，不再出现标题栏或状态栏残留上一标签文档信息
 
 ### Changed
