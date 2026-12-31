@@ -24,6 +24,8 @@ import { initConvertStudio } from "./modules/convertStudio.js";
 import { initProSignTools } from "./modules/proSign.js";
 import { initActionWizard } from "./modules/actionWizard.js";
 import { initRibbonProExtras } from "./modules/ribbonProExtras.js";
+import { initDocTabs } from "./modules/docTabs.js";
+import { initProProductivity } from "./modules/proProductivity.js";
 import "./modules/uiMotionPolish.js";
 import "./styles/officePolish.css";
 
@@ -46,6 +48,8 @@ const S = {
   opacity: 0.35,
   currentPage: 1,
   filePath: null,
+  _base64: null,
+  _docViewEpoch: 0,
   dirty: false,
   searchQuery: "",
   matches: [],
@@ -411,10 +415,13 @@ window.addEventListener("keydown", (e) => {
 
 // ------------------------------------------------------------------ document open / render
 async function openPath(path) {
+  const openEpoch = ++S._docViewEpoch;
+  if (UI.docTabs) UI.docTabs.beforeOpenNew();
   setStatus("正在打开…");
   const isOfdFile = typeof path === "string" && /\.ofd$/i.test(path);
   try {
     let res = await invoke(isOfdFile ? "open_ofd_as_pdf" : "open_document", { path, password: null });
+    if (openEpoch !== S._docViewEpoch) return;
     S.sourceEncrypted = !!res.source_encrypted;
     S._sessionUnlocked = !!(res.source_encrypted && res.unlocked);
     S.docRev = 0;
@@ -442,10 +449,12 @@ async function openPath(path) {
     S.viewScale = 1.0;
     const info = res.info;
     S.docInfo = info;
-    try { S.pdfiumReady = await invoke("pdfium_ready"); } catch { S.pdfiumReady = false; }
+    try { const pReady = await invoke("pdfium_ready"); if (openEpoch !== S._docViewEpoch) return; S.pdfiumReady = pReady; } catch { S.pdfiumReady = false; }
     S.nativeRender = S.pdfiumReady;
     await loadDocument(res.base64, { reset: true });
+    if (openEpoch !== S._docViewEpoch) return;
     await syncDocState();
+    if (openEpoch !== S._docViewEpoch) return;
     $("#doc-info").textContent = `${S.numPages} 页${info.title ? " · " + info.title : ""}${
       info.encrypted ? " · 已加密" : ""
     }`;
@@ -460,6 +469,7 @@ async function openPath(path) {
     } else if (UI.hideInfoBar) {
       UI.hideInfoBar();
     }
+    if (UI.docTabs) UI.docTabs.onDocumentOpened(path, res);
   } catch (e) {
     setStatus("打开失败: " + e);
     console.error(e);
@@ -497,11 +507,14 @@ async function loadPdfDocBytes(base64) {
 }
 
 async function loadDocument(base64, { reset = false } = {}) {
+  const epoch = S._docViewEpoch;
+  S._base64 = base64;
   const pdf = await loadPdfDocBytes(base64);
-  return applyLoadedPdf(pdf, { reset });
+  if (epoch !== S._docViewEpoch) { try { pdf.destroy(); } catch {} return false; }
+  return applyLoadedPdf(pdf, { reset, epoch });
 }
 
-async function applyLoadedPdf(pdf, { reset = false } = {}) {
+async function applyLoadedPdf(pdf, { reset = false, epoch = null } = {}) {
   S.pdf = pdf;
   S.numPages = pdf.numPages;
   renderDocInfoPanel();
@@ -518,6 +531,7 @@ async function applyLoadedPdf(pdf, { reset = false } = {}) {
   }
   await renderAll();
   await renderThumbs();
+  if (epoch !== null && epoch !== S._docViewEpoch) return false;
   updatePageLabel();
   updateUndoButtons();
   try { if (UI.refreshPdfAnnots) UI.refreshPdfAnnots(); refreshBookmarks(); } catch {}
@@ -1024,10 +1038,12 @@ function remapAfterDelete(del) {
 }
 async function refreshBytes(base64) {
   const seq = ++S._renderSeq;
+  const epoch = S._docViewEpoch;
   const saved = S.annots;
   const nextPdf = await loadPdfDocBytes(base64);
-  if (seq !== S._renderSeq) { try { nextPdf.destroy(); } catch {} return; }
+  if (seq !== S._renderSeq || epoch !== S._docViewEpoch) { try { nextPdf.destroy(); } catch {} return; }
   await applyLoadedPdf(nextPdf, { reset: false });
+  S._base64 = base64;
   S.annots = saved;
   redrawAll();
   await syncDocState();
@@ -1773,6 +1789,36 @@ initConvertStudio({ ...proPanelCtx, pickRegion });
 initProSignTools({ ...proPanelCtx, pickRegion });
 initActionWizard({ ...proPanelCtx, pickRegion });
 initRibbonProExtras({ ...proPanelCtx, switchPanel: (p) => { if (UI.switchPanel) UI.switchPanel(p); } });
+initDocTabs({
+  ...proPanelCtx,
+  openPath,
+  loadPdfBytes: (() => {
+    let loadSeq = 0;
+    return async (b64) => {
+      const seq = ++loadSeq;
+      const epoch = S._docViewEpoch;
+      const pdf = await loadPdfDocBytes(b64);
+      if (seq !== loadSeq || epoch !== S._docViewEpoch) { try { pdf.destroy(); } catch {} return false; }
+      S._base64 = b64;
+      const ok = await applyLoadedPdf(pdf, { reset: false, epoch });
+      return ok !== false;
+    };
+  })(),
+  updatePageLabel,
+  updateUndoButtons,
+  renderDocInfoPanel,
+  updatePageInfoText: () => {
+    const el = document.getElementById("doc-info");
+    if (el) el.textContent = `${S.numPages} 页${S.docInfo && S.docInfo.title ? " · " + S.docInfo.title : ""}`;
+  },
+  refreshAllPanels: () => {
+    try { if (UI.refreshPdfAnnots) UI.refreshPdfAnnots(); } catch {}
+    try { refreshBookmarks(); } catch {}
+  },
+  saveCurrent: () => doSave(false),
+  resetWorkspaceToEmpty: () => { if (UI.resetWorkspaceToEmpty) UI.resetWorkspaceToEmpty(); },
+});
+initProProductivity({ ...proPanelCtx, refreshBookmarks });
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
   pushUndo();
@@ -4231,6 +4277,44 @@ function renderDocInfoPanel() {
   new MutationObserver(() => { if (bsEl.classList.contains("open")) updateGreeting(); })
     .observe(bsEl, { attributes: true, attributeFilter: ["class"] });
 
+  function resetWorkspaceToEmpty() {
+  S.docId = null;
+  S.pdf = null;
+  S.docInfo = null;
+  S.filePath = null;
+  S.numPages = 0;
+  S.currentPage = 1;
+  S.viewScale = 1.0;
+  S.annots = [];
+  S.undoStack = [];
+  S.redoStack = [];
+  S.searchQuery = "";
+  S.matches = [];
+  S.searchIndex = 0;
+  S.dirty = false;
+  const viewer = $id("viewer");
+  viewer.innerHTML = emptyHintHtml;
+  const eb = $id("btn-empty-open");
+  if (eb) eb.onclick = () => openFile();
+  const thumbs = $id("thumbs");
+  if (thumbs) thumbs.innerHTML = "";
+  const srch = $id("search");
+  if (srch) srch.value = "";
+  const sc = $id("search-count");
+  if (sc) sc.textContent = "";
+  $id("doc-info").textContent = "未打开文档";
+  $id("ctx-tab").style.display = "none";
+  markDirty(false);
+  updateUndoButtons();
+  updatePageLabel();
+  renderDocInfoPanel();
+  renderRecents();
+  if (UI.activateTab) UI.activateTab("home");
+  UI.closeBackstage();
+  setStatus("已关闭当前文档");
+  }
+  UI.resetWorkspaceToEmpty = resetWorkspaceToEmpty;
+
   // 关闭当前文档（含未保存确认，回到起始页）
   const fbCloseDoc = $id("fb-close-doc");
   if (fbCloseDoc) fbCloseDoc.onclick = async () => {
@@ -4252,40 +4336,8 @@ function renderDocInfoPanel() {
       }
     }
     try { document.querySelector('#annotbar .tool[data-tool="none"]')?.click(); } catch {}
-    S.docId = null;
-    S.pdf = null;
-    S.docInfo = null;
-    S.filePath = null;
-    S.numPages = 0;
-    S.currentPage = 1;
-    S.viewScale = 1.0;
-    S.annots = [];
-    S.undoStack = [];
-    S.redoStack = [];
-    S.searchQuery = "";
-    S.matches = [];
-    S.searchIndex = 0;
-    S.dirty = false;
-    const viewer = $id("viewer");
-    viewer.innerHTML = emptyHintHtml;
-    const eb = $id("btn-empty-open");
-    if (eb) eb.onclick = () => openFile();
-    const thumbs = $id("thumbs");
-    if (thumbs) thumbs.innerHTML = "";
-    const srch = $id("search");
-    if (srch) srch.value = "";
-    const sc = $id("search-count");
-    if (sc) sc.textContent = "";
-    $id("doc-info").textContent = "未打开文档";
-    $id("ctx-tab").style.display = "none";
-    markDirty(false);
-    updateUndoButtons();
-    updatePageLabel();
-    renderDocInfoPanel();
-    renderRecents();
-    if (UI.activateTab) UI.activateTab("home");
-    UI.closeBackstage();
-    setStatus("已关闭当前文档");
+    if (UI.docTabs) { UI.docTabs.onBackstageCloseAll(); return; }
+    resetWorkspaceToEmpty();
   };
 
   // Tab-row right actions

@@ -388,6 +388,51 @@ pub fn edit_text_run_reflow(doc: &mut Document, page: u32, run_index: usize, new
     commit(doc, id, &content)
 }
 
+/// Batch replace specific run texts on a page in one parse/commit pass (one undo step).
+pub fn edit_text_runs_batch(doc: &mut Document, page: u32, replacements: &[(usize, String)]) -> Result<usize> {
+    if replacements.is_empty() { return Ok(0); }
+    let id = doc.get_pages().get(&page).copied().ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
+    let fonts = collect_fonts(doc, id);
+    let (runs, mut content) = parse_runs(doc, id, &fonts)?;
+    let mut applied = 0usize;
+    for (run_index, new_text) in replacements {
+        let meta = runs.get(*run_index).ok_or_else(|| PdfError::msg("text run index out of range"))?;
+        let obj = encode_with(&fonts, &meta.font, new_text);
+        if let Some(op) = content.operations.get_mut(meta.op_index) {
+            *op = Operation::new("Tj", vec![obj]);
+            applied += 1;
+        }
+    }
+    if applied > 0 { commit(doc, id, &content)?; }
+    Ok(applied)
+}
+
+/// Literal (non-regex) substring replacement inside a text run with Unicode-safe case folding.
+pub fn replace_substr(text: &str, query: &str, replacement: &str, match_case: bool) -> (String, usize) {
+    let qlen = query.chars().count();
+    if qlen == 0 { return (text.to_string(), 0); }
+    let q_lower = query.to_lowercase();
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut count = 0usize;
+    while i < chars.len() {
+        if i + qlen <= chars.len() {
+            let window: String = chars[i..i + qlen].iter().collect();
+            let ok = if match_case { window == query } else { window.to_lowercase() == q_lower };
+            if ok {
+                out.push_str(replacement);
+                count += 1;
+                i += qlen;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    (out, count)
+}
+
 fn esc(s: &str) -> String {
     let mut o = String::new();
     for c in s.chars() {
@@ -630,5 +675,30 @@ mod tests {
         // narrow column forces wrapping into multiple lines
         let runs2 = analyze_text_runs(&d, 1).unwrap();
         assert!(runs2.len() >= 2, "expected multiple wrapped lines, got {}", runs2.len());
+    }
+
+    #[test]
+    fn replace_substr_literal_and_case_insensitive() {
+        let (r, n) = replace_substr("Cat cat CAT a.b a+b", "cat", "DOG", false);
+        assert_eq!(n, 3);
+        assert_eq!(r, "DOG DOG DOG a.b a+b");
+        let (r2, n2) = replace_substr("a.*b a.*b", "a.*b", "X", true);
+        assert_eq!(n2, 2);
+        assert_eq!(r2, "X X", "regex chars must be literal");
+        let (r3, n3) = replace_substr("中文测试中文", "中文", "", true);
+        assert_eq!((n3, r3.as_str()), (2, "测试"));
+        assert_eq!(replace_substr("abc", "", "x", true).1, 0);
+    }
+
+    #[test]
+    fn batch_edit_updates_multiple_runs_once() {
+        let mut doc = build("BT /F1 12 Tf 72 700 Td (Hello) Tj (World) Tj ET");
+        let runs = analyze_text_runs(&doc, 1).unwrap();
+        assert!(runs.len() >= 2);
+        let n = edit_text_runs_batch(&mut doc, 1, &[(0, "ABC".into()), (1, "DEF".into())]).unwrap();
+        assert_eq!(n, 2);
+        let d = Document::load_mem(&crate::save_to_bytes(&doc).unwrap()).unwrap();
+        let txt = crate::extract_text(&d).join(" ");
+        assert!(txt.contains("ABC") && txt.contains("DEF"), "got {txt}");
     }
 }

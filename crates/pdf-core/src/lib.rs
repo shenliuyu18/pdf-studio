@@ -40,6 +40,7 @@ pub mod pro;
 pub mod pro_edit;
 pub mod sign;
 pub mod textedit;
+pub mod pages_extra;
 pub mod imgedit;
 pub mod shapedit;
 

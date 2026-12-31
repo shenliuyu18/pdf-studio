@@ -1006,6 +1006,178 @@ fn pdf_outline_delete(state: State<AppState>, doc_id: u64, id: String) -> Result
 
 // ---------------------------------------------------------------- M4: True content editing & redaction
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Base64CountResult {
+    base64: String,
+    count: usize,
+}
+
+#[tauri::command]
+fn pdf_reverse_pages(state: State<AppState>, doc_id: u64) -> Result<Base64CountResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let count = pdf_core::pages_extra::reverse_pages(&mut doc).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(Base64CountResult { base64: b64, count })
+}
+
+#[tauri::command]
+fn pdf_interleave_merge(state: State<AppState>, doc_id: u64, other_path: String, reverse_second: bool) -> Result<Base64CountResult, String> {
+    let raw_other = std::fs::read(&other_path).map_err(estr)?;
+    let other = pdf_core::load(&raw_other).map_err(estr)?;
+    let raw = doc_bytes(&state, doc_id)?;
+    let base = pdf_core::load(&raw).map_err(estr)?;
+    let merged = pdf_core::pages_extra::build_interleaved(base, other, reverse_second).map_err(estr)?;
+    let count = merged.get_pages().len();
+    let out = pdf_core::save_to_bytes(&merged).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(Base64CountResult { base64: b64, count })
+}
+
+#[tauri::command]
+fn pdf_page_background(state: State<AppState>, doc_id: u64, color_hex: String, opacity: f32, pages: Option<Vec<u32>>) -> Result<Base64CountResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let count = pdf_core::pages_extra::set_page_background(&mut doc, &color_hex, opacity, pages.as_deref()).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(Base64CountResult { base64: b64, count })
+}
+
+#[tauri::command]
+fn pdf_set_page_labels(state: State<AppState>, doc_id: u64, style: String, front_roman_pages: u32, start: i64, prefix: Option<String>) -> Result<Base64CountResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    pdf_core::pages_extra::set_page_labels(&mut doc, &style, front_roman_pages, start, prefix.as_deref()).map_err(estr)?;
+    let page_count = doc.get_pages().len();
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(Base64CountResult { base64: b64, count: page_count })
+}
+
+#[tauri::command]
+fn pdf_auto_bookmarks(state: State<AppState>, doc_id: u64, replace_existing: bool) -> Result<Base64CountResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let count = pdf_core::pages_extra::auto_bookmarks(&mut doc, replace_existing).map_err(estr)?;
+    if count == 0 {
+        return Ok(Base64CountResult { base64: encode(&raw), count: 0 });
+    }
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(Base64CountResult { base64: b64, count })
+}
+
+#[tauri::command]
+fn pdf_get_doc_base64(state: State<AppState>, doc_id: u64) -> Result<String, String> {
+    Ok(encode(&doc_bytes(&state, doc_id)?))
+}
+
+#[tauri::command]
+fn close_document(state: State<AppState>, doc_id: u64) {
+    if let Ok(mut docs) = state.docs.lock() {
+        docs.remove(&doc_id);
+    }
+}
+
+#[tauri::command]
+fn pdf_annot_export_csv(state: State<AppState>, doc_id: u64, save_path: String, ids: Option<Vec<String>>) -> Result<usize, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let items = pdf_core::annot_v2::list_pdf_annots(&doc);
+    let allowed: Option<std::collections::HashSet<&str>> = ids.as_ref().map(|v| v.iter().map(|s| s.as_str()).collect());
+    let row_count = items.iter().filter(|a| {
+        if !a.in_reply_to.is_empty() { return false; }
+        match &allowed { None => true, Some(set) => set.contains(a.id.as_str()) }
+    }).count();
+    let csv = pdf_core::pages_extra::annots_to_csv(&items, ids.as_deref());
+    std::fs::write(&save_path, format!("\u{feff}{csv}")).map_err(estr)?;
+    Ok(row_count)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FindReplaceItem {
+    page: u32,
+    run_index: usize,
+    old_text: String,
+    new_text: String,
+    count_in_run: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FindReplacePreview {
+    total: usize,
+    pages_with_matches: usize,
+    items: Vec<FindReplaceItem>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FindReplaceApplyResult {
+    replaced: usize,
+    base64: String,
+}
+
+#[tauri::command]
+fn pdf_find_replace_preview(state: State<AppState>, doc_id: u64, query: String, replacement: String, match_case: bool) -> Result<FindReplacePreview, String> {
+    if query.is_empty() { return Err("查找内容不能为空".into()); }
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
+    let mut total = 0usize;
+    let mut hit_pages = 0usize;
+    let mut items = Vec::new();
+    for p in pages {
+        let runs = pdf_core::textedit::analyze_text_runs(&doc, p).map_err(estr)?;
+        let mut page_hit = false;
+        for r in runs {
+            let (new_text, n) = pdf_core::textedit::replace_substr(&r.text, &query, &replacement, match_case);
+            if n > 0 {
+                total += n;
+                page_hit = true;
+                if items.len() < 2000 {
+                    items.push(FindReplaceItem { page: p, run_index: r.index, old_text: r.text, new_text, count_in_run: n });
+                }
+            }
+        }
+        if page_hit { hit_pages += 1; }
+    }
+    Ok(FindReplacePreview { total, pages_with_matches: hit_pages, items })
+}
+
+#[tauri::command]
+fn pdf_find_replace_apply(state: State<AppState>, doc_id: u64, query: String, replacement: String, match_case: bool) -> Result<FindReplaceApplyResult, String> {
+    if query.is_empty() { return Err("查找内容不能为空".into()); }
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
+    let mut occ_total = 0usize;
+    for p in pages {
+        let runs = pdf_core::textedit::analyze_text_runs(&doc, p).map_err(estr)?;
+        let mut batch: Vec<(usize, String)> = Vec::new();
+        for r in &runs {
+            let (new_text, n) = pdf_core::textedit::replace_substr(&r.text, &query, &replacement, match_case);
+            if n > 0 {
+                occ_total += n;
+                batch.push((r.index, new_text));
+            }
+        }
+        if !batch.is_empty() {
+            pdf_core::textedit::edit_text_runs_batch(&mut doc, p, &batch).map_err(estr)?;
+        }
+    }
+    if occ_total == 0 {
+        return Ok(FindReplaceApplyResult { replaced: 0, base64: encode(&raw) });
+    }
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(FindReplaceApplyResult { replaced: occ_total, base64: b64 })
+}
+
 #[tauri::command]
 fn pdf_list_text_objects(state: State<AppState>, doc_id: u64, page_index: u32) -> Result<Vec<obj_edit::TextObjInfo>, String> {
     let raw = doc_bytes(&state, doc_id)?;
@@ -2315,6 +2487,16 @@ fn main() {
             aw_list_folder_files,
             startup_file,
             pdf_replace_pages_from_file,
+            pdf_reverse_pages,
+            pdf_interleave_merge,
+            pdf_page_background,
+            pdf_set_page_labels,
+            pdf_auto_bookmarks,
+            pdf_get_doc_base64,
+            close_document,
+            pdf_annot_export_csv,
+            pdf_find_replace_preview,
+            pdf_find_replace_apply,
             pdf_assoc::pdf_register_open_with,
             pdf_assoc::pdf_unregister_open_with,
             pdf_assoc::pdf_open_with_status,
