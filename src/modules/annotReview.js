@@ -555,6 +555,7 @@ export function initAnnotReview(ctx) {
     try {
       const n = await invoke("pdf_annot_export_csv", { docId: S.docId, savePath: path, ids });
       setStatus(`已导出 ${n} 条批注到 CSV${activeFilter ? "（当前筛选结果）" : "（全部批注）"}`);
+      return n;
     } catch (e) { setStatus("导出批注 CSV 失败: " + e); }
   }
 
