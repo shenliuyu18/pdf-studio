@@ -99,6 +99,7 @@ function setStatus(t) {
 function markDirty(v) {
   S.dirty = v;
   refreshTitleBar();
+  try { if (UI.docTabs && UI.docTabs.noteDirty) UI.docTabs.noteDirty(!!v); } catch {}
 }
 function refreshTitleBar() {
   const name = S.filePath ? S.filePath.split(/[\\/]/).pop() : "";
@@ -226,6 +227,7 @@ function openModal({ title, placeholder = "", value = "", fields = null, validat
           const sp = document.createElement("span"); sp.textContent = f.label;
           lbl.appendChild(cb); lbl.appendChild(sp);
           item.appendChild(lbl);
+          if (f.hint) { const h = document.createElement("div"); h.className = "mf-hint"; h.textContent = f.hint; item.appendChild(h); }
           cb.addEventListener("change", syncVisible);
           fWrap.appendChild(item);
           return;
@@ -414,7 +416,17 @@ window.addEventListener("keydown", (e) => {
 }, true);
 
 // ------------------------------------------------------------------ document open / render
-async function openPath(path) {
+async function openPath(path, opts = {}) {
+  if (typeof path !== "string" || !path) return null;
+  if (!opts.forceNew && UI.docTabs && UI.docTabs.findByPath) {
+    const existingId = UI.docTabs.findByPath(path);
+    if (existingId != null) {
+      await UI.docTabs.switchTab(existingId);
+      setStatus(`已切换到已打开的 ${path.split(/[\\/]/).pop()}`);
+      return S.docId;
+    }
+  }
+  window.dispatchEvent(new CustomEvent("pdfstudio:doc-context-change"));
   const openEpoch = ++S._docViewEpoch;
   if (UI.docTabs) UI.docTabs.beforeOpenNew();
   setStatus("正在打开…");
@@ -973,11 +985,16 @@ async function undo() {
     return;
   }
   if (S.structUndoLen > 0 && S.docId) {
+    const docId0 = S.docId;
     try {
-      const b64 = await invoke("undo_document", { docId: S.docId });
+      const b64 = await invoke("undo_document", { docId: docId0 });
+      if (S.docId !== docId0) {
+        UI.docTabs?.noteBackgroundUpdate?.(docId0, b64, true);
+        setStatus("已在原标签完成撤销（当前标签未受影响）");
+        return;
+      }
       await refreshBytes(b64);
-      markDirty(true);
-      setStatus("已撤销上一步文档修改");
+      if (S.docId === docId0) { markDirty(true); setStatus("已撤销上一步文档修改"); }
     } catch (e) {
       setStatus("撤销失败: " + e);
     }
@@ -993,11 +1010,16 @@ async function redo() {
     return;
   }
   if (S.structRedoLen > 0 && S.docId) {
+    const docId0 = S.docId;
     try {
-      const b64 = await invoke("redo_document", { docId: S.docId });
+      const b64 = await invoke("redo_document", { docId: docId0 });
+      if (S.docId !== docId0) {
+        UI.docTabs?.noteBackgroundUpdate?.(docId0, b64, true);
+        setStatus("已在原标签完成重做（当前标签未受影响）");
+        return;
+      }
       await refreshBytes(b64);
-      markDirty(true);
-      setStatus("已重做文档修改");
+      if (S.docId === docId0) { markDirty(true); setStatus("已重做文档修改"); }
     } catch (e) {
       setStatus("重做失败: " + e);
     }
@@ -1039,16 +1061,20 @@ function remapAfterDelete(del) {
 async function refreshBytes(base64) {
   const seq = ++S._renderSeq;
   const epoch = S._docViewEpoch;
+  const docId0 = S.docId;
   const saved = S.annots;
   const nextPdf = await loadPdfDocBytes(base64);
-  if (seq !== S._renderSeq || epoch !== S._docViewEpoch) { try { nextPdf.destroy(); } catch {} return; }
-  await applyLoadedPdf(nextPdf, { reset: false });
+  if (seq !== S._renderSeq || epoch !== S._docViewEpoch || S.docId !== docId0) { try { nextPdf.destroy(); } catch {} return false; }
+  await applyLoadedPdf(nextPdf, { reset: false, epoch });
+  if (epoch !== S._docViewEpoch || S.docId !== docId0) return false;
   S._base64 = base64;
   S.annots = saved;
   redrawAll();
   await syncDocState();
+  if (epoch !== S._docViewEpoch || S.docId !== docId0) return false;
   try { if (UI.refreshPdfAnnots) await UI.refreshPdfAnnots(); refreshBookmarks(); } catch {}
   if (S.searchQuery) runSearch(S.searchQuery);
+  return true;
 }
 
 async function doRotate(delta) {
@@ -1059,9 +1085,10 @@ async function doRotate(delta) {
       pages: [S.currentPage],
       delta,
     });
-    await refreshBytes(b64);
-    setStatus("已旋转第 " + S.currentPage + " 页");
-    markDirty(true);
+    if (await refreshBytes(b64)) {
+      setStatus("已旋转第 " + S.currentPage + " 页");
+      markDirty(true);
+    }
   } catch (e) {
     setStatus("旋转失败: " + e);
   }
@@ -1077,10 +1104,11 @@ async function doDeletePage() {
     const b64 = await invoke("delete_pages", { docId: S.docId, pages: [S.currentPage] });
     remapAfterDelete(S.currentPage);
     S.currentPage = Math.min(S.currentPage, S.numPages - 1) || 1;
-    await refreshBytes(b64);
-    updatePageLabel();
-    setStatus("已删除页面");
-    markDirty(true);
+    if (await refreshBytes(b64)) {
+      updatePageLabel();
+      setStatus("已删除页面");
+      markDirty(true);
+    }
   } catch (e) {
     setStatus("删除失败: " + e);
   }
@@ -1102,10 +1130,11 @@ async function doMove(dir) {
       return { ...a, page: newIdx };
     });
     S.currentPage = to;
-    await refreshBytes(b64);
-    updatePageLabel();
-    setStatus("已移动页面");
-    markDirty(true);
+    if (await refreshBytes(b64)) {
+      updatePageLabel();
+      setStatus("已移动页面");
+      markDirty(true);
+    }
   } catch (e) {
     setStatus("移动失败: " + e);
   }
@@ -1120,9 +1149,10 @@ async function doMerge() {
   if (!path) return;
   try {
     const b64 = await invoke("merge_document", { docId: S.docId, otherPath: path });
-    await refreshBytes(b64);
-    setStatus("已合并: " + path.split(/[\\/]/).pop());
-    markDirty(true);
+    if (await refreshBytes(b64)) {
+      setStatus("已合并: " + path.split(/[\\/]/).pop());
+      markDirty(true);
+    }
   } catch (e) {
     setStatus("合并失败: " + e);
   }
@@ -1191,9 +1221,17 @@ async function doSave(saveAs, explicitPath = null, allowSignedRewrite = false) {
     });
     if (!path) return false;
   }
+  const docId0 = S.docId;
+  const annots0 = S.annots;
+  if (S.docId !== docId0) return false;
   const flatten = $("#save-mode").value === "flatten";
   try {
-    await invoke("save_document_ex", { docId: S.docId, opts: { path, annots: S.annots, flatten, allowSignedRewrite } });
+    await invoke("save_document_ex", { docId: docId0, opts: { path, annots: annots0, flatten, allowSignedRewrite } });
+    if (S.docId !== docId0) {
+      UI.docTabs?.noteBackgroundSaved?.(docId0, path);
+      setStatus(`已保存原标签文档 → ${path.split(/[\\/]/).pop()}`);
+      return true;
+    }
     S.filePath = path;
     markDirty(false);
     recordRecent(path);
@@ -1264,9 +1302,10 @@ function prepareSaveAsPage() {
 
 // ------------------------------------------------------------ professional tools
 async function afterOp(b64, msg) {
-  await refreshBytes(b64);
-  markDirty(true);
-  if (msg) setStatus(msg);
+  if (await refreshBytes(b64)) {
+    markDirty(true);
+    if (msg) setStatus(msg);
+  }
 }
 function parseRanges(str) {
   return str
@@ -1806,6 +1845,7 @@ const docTabsCtl = initDocTabs({
   })(),
   updatePageLabel,
   updateUndoButtons,
+  syncDocState,
   renderDocInfoPanel,
   updatePageInfoText: () => {
     const el = document.getElementById("doc-info");
@@ -1814,6 +1854,9 @@ const docTabsCtl = initDocTabs({
   refreshAllPanels: () => {
     try { if (UI.refreshPdfAnnots) UI.refreshPdfAnnots(); } catch {}
     try { refreshBookmarks(); } catch {}
+    try { if (UI.refreshLayersPanel) UI.refreshLayersPanel(); } catch {}
+    try { if (UI.refreshAttachPanel) UI.refreshAttachPanel(); } catch {}
+    try { if (UI.formFillControl && UI.formFillControl.refreshFields) UI.formFillControl.refreshFields(); } catch {}
   },
   saveCurrent: () => doSave(false),
   resetWorkspaceToEmpty: () => { if (UI.resetWorkspaceToEmpty) UI.resetWorkspaceToEmpty(); },
@@ -1872,7 +1915,7 @@ $("#viewer-wrap").addEventListener("scroll", () => {
 });
 
 window.addEventListener("beforeunload", (e) => {
-  if (S.dirty) {
+  if (S.dirty || (UI.docTabs && UI.docTabs.hasAnyDirty && UI.docTabs.hasAnyDirty())) {
     e.preventDefault();
     e.returnValue = "";
   }
@@ -1894,6 +1937,11 @@ listen("open-pdf-files", (event) => {
   const paths = Array.isArray(event.payload) ? event.payload.filter((x) => typeof x === "string" && x.length) : [];
   if (!paths.length) return;
   pendingOpenForward = pendingOpenForward.then(async () => {
+    if (UI.docTabs) {
+      for (const p of paths) { try { await openPath(p); } catch (e) { console.error("open forwarded file failed", e); } }
+      if (paths.length > 1) setStatus(`已在文档标签栏中打开/切换到 ${paths.length} 个文件`);
+      return;
+    }
     const primary = paths[0];
     if (S.dirty) {
       const ok = await openConfirmModal({
@@ -2463,15 +2511,20 @@ async function openVisibleSignForm(def) {
     const tag = (document.activeElement && document.activeElement.tagName) || "";
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (document.activeElement && document.activeElement.isContentEditable);
     const modalOpen = !document.getElementById("text-modal").classList.contains("hidden");
+    const confirmOpen = !document.getElementById("confirm-modal").classList.contains("hidden");
+    const frOpen = !!document.getElementById("fr-preview-modal");
+    const otherModalOpen = !!document.querySelector(".pcm-modal:not(.hidden), .awm-modal:not(.hidden), .ocrm-modal:not(.hidden), .psm-modal:not(.hidden), #page-organizer-modal:not(.hidden)");
+    const anyDialogOpen = modalOpen || confirmOpen || frOpen || otherModalOpen;
     const bsOpen = document.getElementById("backstage").classList.contains("open");
 
     if (meta && e.key === "F1") { e.preventDefault(); if (UI.toggleRibbon) UI.toggleRibbon(); return; }
-    if (meta && e.key.toLowerCase() === "o") { e.preventDefault(); openFile(); return; }
-    if (meta && e.key.toLowerCase() === "s") { e.preventDefault(); if (e.shiftKey) openSaveAsBackstage(); else doSave(false); return; }
-    if (e.key === "F12" && !modalOpen) { e.preventDefault(); openSaveAsBackstage(); return; }
-    if (meta && e.key.toLowerCase() === "p") { e.preventDefault(); printDocument(); return; }
+    if (meta && e.key.toLowerCase() === "o") { e.preventDefault(); if (!anyDialogOpen) openFile(); return; }
+    if (meta && e.key.toLowerCase() === "s") { e.preventDefault(); if (!anyDialogOpen) { if (e.shiftKey) openSaveAsBackstage(); else doSave(false); } return; }
+    if (e.key === "F12" && !anyDialogOpen) { e.preventDefault(); openSaveAsBackstage(); return; }
+    if (meta && e.key.toLowerCase() === "p") { e.preventDefault(); if (!anyDialogOpen) printDocument(); return; }
     if (meta && e.key.toLowerCase() === "f") {
       e.preventDefault();
+      if (anyDialogOpen) return;
       if (UI.ensureFullRibbon) UI.ensureFullRibbon();
       if (UI.activateTab) UI.activateTab("home");
       const s = document.getElementById("search");
@@ -2493,7 +2546,13 @@ async function openVisibleSignForm(def) {
       return;
     }
 
-    if (inField || modalOpen || bsOpen || e.altKey || meta) return;
+    if (meta && !anyDialogOpen && !inField && !bsOpen) {
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); return; }
+      if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redo(); return; }
+    }
+
+    if (inField || anyDialogOpen || bsOpen || e.altKey || meta) return;
     if (e.key === "+" || e.key === "=") { setScale(S.viewScale * 1.15); }
     else if (e.key === "-") { setScale(S.viewScale / 1.15); }
     else if (e.key === "ArrowRight" || e.key === "PageDown") { if (S.pdf) scrollToPage(Math.min(S.numPages, S.currentPage + 1)); }
@@ -2612,10 +2671,11 @@ async function enterTextEdit() {
       if (nv === null) return;
       try {
         const b64 = await invoke("edit_text_run_reflow", { docId: S.docId, page: S.currentPage, runIndex: r.index, newText: nv, reflow: true });
-        await refreshBytes(b64);
-        markDirty(true);
-        setStatus("已原地替换文本（尝试同段落重排）");
-        setTimeout(() => enterTextEdit(), 350);
+        if (await refreshBytes(b64)) {
+          markDirty(true);
+          setStatus("已原地替换文本（尝试同段落重排）");
+          setTimeout(() => enterTextEdit(), 350);
+        }
       } catch (e) {
         setStatus("替换失败: " + e);
       }
@@ -2662,18 +2722,20 @@ async function enterImageEdit() {
         if (path) {
           const b64 = await invoke("read_file_base64", { path });
           const out = await invoke("replace_image", { docId: S.docId, page: S.currentPage, index: im.index, imageBase64: b64 });
-          await refreshBytes(out);
-          markDirty(true);
-          setStatus("已替换图片: " + im.name);
+          if (await refreshBytes(out)) {
+            markDirty(true);
+            setStatus("已替换图片: " + im.name);
+          }
         } else {
           const mv = await openModal({ title: `移动图片 ${im.name}：输入 dx,dy`, value: "10,10" });
           if (mv === null) return;
           const p = mv.split(",").map((x) => Number(x.trim()));
           if (p.length < 2 || p.some(isNaN)) { setStatus("格式 dx,dy"); return; }
           const out = await invoke("move_image", { docId: S.docId, page: S.currentPage, index: im.index, dx: p[0], dy: p[1] });
-          await refreshBytes(out);
-          markDirty(true);
-          setStatus("已移动图片");
+          if (await refreshBytes(out)) {
+            markDirty(true);
+            setStatus("已移动图片");
+          }
         }
         setTimeout(() => enterImageEdit(), 350);
       } catch (e) { setStatus("图片编辑失败: " + e); }
@@ -2786,10 +2848,11 @@ async function enterReflow() {
       if (nv === null) return;
       try {
         const b64 = await invoke("reflow_edit_run", { docId: S.docId, page: S.currentPage, runIndex: r.index, newText: nv, columnWidth: cw });
-        await refreshBytes(b64);
-        markDirty(true);
-        setStatus("已重排该行（按列宽自动换行）");
-        setTimeout(() => enterReflow(), 350);
+        if (await refreshBytes(b64)) {
+          markDirty(true);
+          setStatus("已重排该行（按列宽自动换行）");
+          setTimeout(() => enterReflow(), 350);
+        }
       } catch (e) { setStatus("重排失败: " + e); }
     };
     layer.appendChild(d);
@@ -3831,7 +3894,8 @@ function renderDocInfoPanel() {
     if (closeInFlight) return false;
     closeInFlight = true;
     try {
-      if (S.dirty) {
+      const promptSaveCurrent = async () => {
+        if (!S.dirty) return true;
         const docName = S.filePath ? S.filePath.split(/[\\/]/).pop() : "未命名 PDF";
         const choice = await openConfirmModal({
           title: "PDF Studio",
@@ -3842,12 +3906,20 @@ function renderDocInfoPanel() {
             { label: "取消", value: "cancel" },
           ],
         });
-        if (choice === "save") {
-          const ok = await doSave(false);
-          if (!ok) return false;
-        } else if (choice !== "discard") {
-          return false;
+        if (choice === "save") return await doSave(false);
+        return choice === "discard";
+      };
+      if (UI.docTabs && UI.docTabs.dirtyDocIds) {
+        const dirtyIds = UI.docTabs.dirtyDocIds();
+        for (const id of dirtyIds) {
+          if (S.docId !== id) {
+            await UI.docTabs.switchTab(id);
+            if (S.docId !== id) return false;
+          }
+          if (!(await promptSaveCurrent())) return false;
         }
+      } else if (!(await promptSaveCurrent())) {
+        return false;
       }
       await performDestroyWindow();
       return true;
@@ -4296,6 +4368,11 @@ function renderDocInfoPanel() {
   S.matches = [];
   S.searchIndex = 0;
   S.dirty = false;
+  S.structUndoLen = 0;
+  S.structRedoLen = 0;
+  S._base64 = null;
+  const zl = $id("zoom-label"); if (zl) zl.textContent = "100%";
+  const zs = $id("zoom-slider"); if (zs) zs.value = 100;
   const viewer = $id("viewer");
   viewer.innerHTML = emptyHintHtml;
   const eb = $id("btn-empty-open");
@@ -4322,6 +4399,11 @@ function renderDocInfoPanel() {
   // 关闭当前文档（含未保存确认，回到起始页）
   const fbCloseDoc = $id("fb-close-doc");
   if (fbCloseDoc) fbCloseDoc.onclick = async () => {
+    if (UI.docTabs && UI.docTabs.has && UI.docTabs.has(S.docId)) {
+      try { document.querySelector('#annotbar .tool[data-tool="none"]')?.click(); } catch {}
+      await UI.docTabs.closeTab(S.docId);
+      return;
+    }
     if (S.dirty) {
       const choice = await openConfirmModal({
         title: "关闭前要保存更改吗？",

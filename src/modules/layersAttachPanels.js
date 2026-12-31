@@ -98,6 +98,7 @@ export function initLayersAttachPanels(ctx) {
   }
 
   async function refreshAttach() {
+    selectedAttachIdx = -1;
     const box = document.getElementById("attach-list");
     if (!box) return;
     box.innerHTML = "";

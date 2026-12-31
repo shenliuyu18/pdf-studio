@@ -1104,6 +1104,7 @@ struct FindReplaceItem {
     run_index: usize,
     old_text: String,
     new_text: String,
+    old_match: String,
     count_in_run: usize,
 }
 
@@ -1112,6 +1113,7 @@ struct FindReplaceItem {
 struct FindReplacePreview {
     total: usize,
     pages_with_matches: usize,
+    skipped_unencodable: usize,
     items: Vec<FindReplaceItem>,
 }
 
@@ -1119,6 +1121,7 @@ struct FindReplacePreview {
 #[serde(rename_all = "camelCase")]
 struct FindReplaceApplyResult {
     replaced: usize,
+    skipped_unencodable: usize,
     base64: String,
 }
 
@@ -1130,23 +1133,28 @@ fn pdf_find_replace_preview(state: State<AppState>, doc_id: u64, query: String, 
     let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
     let mut total = 0usize;
     let mut hit_pages = 0usize;
+    let mut skipped = 0usize;
     let mut items = Vec::new();
     for p in pages {
-        let runs = pdf_core::textedit::analyze_text_runs(&doc, p).map_err(estr)?;
-        let mut page_hit = false;
-        for r in runs {
-            let (new_text, n) = pdf_core::textedit::replace_substr(&r.text, &query, &replacement, match_case);
-            if n > 0 {
-                total += n;
-                page_hit = true;
-                if items.len() < 2000 {
-                    items.push(FindReplaceItem { page: p, run_index: r.index, old_text: r.text, new_text, count_in_run: n });
-                }
-            }
+        let plan = pdf_core::textedit::plan_page_find_replace(&doc, p, &query, &replacement, match_case).map_err(estr)?;
+        if plan.matched > 0 {
+            total += plan.matched;
+            hit_pages += 1;
         }
-        if page_hit { hit_pages += 1; }
+        skipped += plan.skipped_unencodable;
+        for it in plan.items {
+            if items.len() >= 2000 { break; }
+            items.push(FindReplaceItem {
+                page: p,
+                run_index: it.run_index,
+                old_text: it.old_snippet,
+                new_text: it.new_snippet,
+                old_match: it.matched_text,
+                count_in_run: 1,
+            });
+        }
     }
-    Ok(FindReplacePreview { total, pages_with_matches: hit_pages, items })
+    Ok(FindReplacePreview { total, pages_with_matches: hit_pages, skipped_unencodable: skipped, items })
 }
 
 #[tauri::command]
@@ -1156,26 +1164,21 @@ fn pdf_find_replace_apply(state: State<AppState>, doc_id: u64, query: String, re
     let mut doc = pdf_core::load(&raw).map_err(estr)?;
     let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
     let mut occ_total = 0usize;
+    let mut skipped = 0usize;
     for p in pages {
-        let runs = pdf_core::textedit::analyze_text_runs(&doc, p).map_err(estr)?;
-        let mut batch: Vec<(usize, String)> = Vec::new();
-        for r in &runs {
-            let (new_text, n) = pdf_core::textedit::replace_substr(&r.text, &query, &replacement, match_case);
-            if n > 0 {
-                occ_total += n;
-                batch.push((r.index, new_text));
-            }
-        }
-        if !batch.is_empty() {
-            pdf_core::textedit::edit_text_runs_batch(&mut doc, p, &batch).map_err(estr)?;
+        let plan = pdf_core::textedit::plan_page_find_replace(&doc, p, &query, &replacement, match_case).map_err(estr)?;
+        skipped += plan.skipped_unencodable;
+        if !plan.replacements.is_empty() {
+            pdf_core::textedit::edit_text_runs_batch(&mut doc, p, &plan.replacements).map_err(estr)?;
+            occ_total += plan.matched;
         }
     }
     if occ_total == 0 {
-        return Ok(FindReplaceApplyResult { replaced: 0, base64: encode(&raw) });
+        return Ok(FindReplaceApplyResult { replaced: 0, skipped_unencodable: skipped, base64: encode(&raw) });
     }
     let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
     let b64 = commit_bytes_return(&state, doc_id, out)?;
-    Ok(FindReplaceApplyResult { replaced: occ_total, base64: b64 })
+    Ok(FindReplaceApplyResult { replaced: occ_total, skipped_unencodable: skipped, base64: b64 })
 }
 
 #[tauri::command]

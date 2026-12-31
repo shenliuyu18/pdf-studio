@@ -35,6 +35,8 @@ export function initDocTabs(ctx) {
       name: fileNameOf(S.filePath || S._ofdSourcePath || sessions.get(k).name),
       viewScale: S.viewScale,
       currentPage: S.currentPage,
+      structUndoLen: S.structUndoLen || 0,
+      structRedoLen: S.structRedoLen || 0,
       annots: S.annots,
       undoStack: S.undoStack,
       redoStack: S.redoStack,
@@ -56,6 +58,9 @@ export function initDocTabs(ctx) {
     S._ofdSourcePath = t._ofdSourcePath || null;
     S._base64 = t._base64;
     S.viewScale = t.viewScale || 1.0;
+    S.currentPage = t.currentPage || 1;
+    S.structUndoLen = t.structUndoLen || 0;
+    S.structRedoLen = t.structRedoLen || 0;
     S.annots = t.annots || [];
     S.undoStack = t.undoStack || [];
     S.redoStack = t.redoStack || [];
@@ -102,7 +107,34 @@ export function initDocTabs(ctx) {
       });
       list.appendChild(tab);
     }
+    const act = list.querySelector(".doctab.active");
+    if (act && typeof act.scrollIntoView === "function") act.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+
+  function updateTabLabel(k) {
+    const s = sessions.get(k);
+    const tab = bar.querySelector(`.doctab[data-doc-id="${CSS.escape(String(k))}"] .dt-label`);
+    if (s && tab) tab.textContent = (s.dirty ? "• " : "") + (s.name || "文档.pdf");
+  }
+
+  function syncZoomUi() {
+    const z = Math.round((S.viewScale || 1) * 100);
+    const lbl = document.getElementById("zoom-label");
+    const sld = document.getElementById("zoom-slider");
+    if (lbl) lbl.textContent = `${z}%`;
+    if (sld) sld.value = z;
+  }
+
+  function normPathKey(p) {
+    const s2 = String(p || "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    return (/^[a-zA-Z]:\//.test(s2) || s2.startsWith("//")) ? s2.toLowerCase() : s2;
+  }
+
+  function notifyContextChange() {
+    try { window.dispatchEvent(new CustomEvent("pdfstudio:doc-context-change")); } catch {}
+  }
+
+
 
   function closeMenu() {
     if (ctxMenu) { ctxMenu.remove(); ctxMenu = null; }
@@ -160,6 +192,9 @@ export function initDocTabs(ctx) {
     const target = sessions.get(targetKey);
     if (!target) return;
     if (activeKey === targetKey && S.docId === target.docId) return;
+    const prevKey = activeKey;
+    closeMenu();
+    notifyContextChange();
     const token = ++switchSeq;
     const epoch = ++S._docViewEpoch;
     captureCurrent();
@@ -167,24 +202,44 @@ export function initDocTabs(ctx) {
     restoreFields(target);
     renderBar();
 
+    const rollback = (msg) => {
+      if (token !== switchSeq) return;
+      if (prevKey && sessions.has(prevKey)) {
+        activeKey = prevKey;
+        restoreFields(sessions.get(prevKey));
+        renderBar();
+        syncZoomUi();
+        try { ctx.updatePageLabel(); ctx.updateUndoButtons(); ctx.renderDocInfoPanel(); ctx.redrawAll(); } catch {}
+        try { ctx.markDirty(!!S.dirty); } catch {}
+      } else {
+        activeKey = null;
+      }
+      setStatus(msg);
+    };
+
     let b64 = target._base64;
     try {
       const fresh = await invoke("pdf_get_doc_base64", { docId: target.docId });
       if (token !== switchSeq || epoch !== S._docViewEpoch) return;
       if (typeof fresh === "string" && fresh.length > 0) b64 = fresh;
+      else if (fresh && typeof fresh.base64 === "string" && fresh.base64.length > 0) b64 = fresh.base64;
     } catch { /* fall back to cached base64 */ }
 
-    if (!b64) { setStatus("无法恢复该文档标签的字节数据"); return; }
+    if (!b64) { rollback("无法恢复该文档标签的字节数据，已保留原标签"); return; }
     try {
-      const seqRender = ++S._renderSeq;
-      void seqRender;
       const loaded = await ctx.loadPdfBytes(b64);
-      if (loaded === false || token !== switchSeq || epoch !== S._docViewEpoch) return;
+      if (loaded === false || token !== switchSeq || epoch !== S._docViewEpoch) {
+        if (token === switchSeq && loaded === false) rollback("切换文档标签渲染失败，已保留原标签");
+        return;
+      }
       S.currentPage = Math.min(Math.max(1, target.currentPage || 1), S.numPages || 1);
+      try { if (ctx.syncDocState) await ctx.syncDocState(); } catch {}
+      if (token !== switchSeq || epoch !== S._docViewEpoch) return;
       ctx.updatePageLabel();
       ctx.updateUndoButtons();
       ctx.renderDocInfoPanel();
       if (ctx.updatePageInfoText) ctx.updatePageInfoText();
+      syncZoomUi();
       ctx.markDirty(!!target.dirty);
       const srch = document.getElementById("search");
       if (srch) srch.value = S.searchQuery || "";
@@ -198,7 +253,7 @@ export function initDocTabs(ctx) {
       }
       setStatus(`已切换到 ${target.name}`);
     } catch (e) {
-      if (token === switchSeq) setStatus("切换文档标签失败: " + e);
+      rollback("切换文档标签失败: " + e);
     }
   }
 
@@ -211,13 +266,17 @@ export function initDocTabs(ctx) {
     if (dirty) {
       const buttons = isActive
         ? [{ label: "保存", value: "save", primary: true }, { label: "不保存", value: "discard" }, { label: "取消", value: "cancel" }]
-        : [{ label: "不保存关闭", value: "discard", primary: true }, { label: "取消", value: "cancel" }];
+        : [{ label: "保存并关闭", value: "save", primary: true }, { label: "不保存关闭", value: "discard" }, { label: "取消", value: "cancel" }];
       const choice = await openConfirmModal({
         title: "关闭标签前要保存更改吗？",
         message: `「${target.name}」有尚未保存的更改。`,
         buttons,
       });
-      if (choice === "save" && isActive) {
+      if (choice === "save") {
+        if (S.docId !== target.docId) {
+          await switchTab(target.docId);
+          if (S.docId !== target.docId || !sessions.has(k)) { setStatus("未能切换到该标签，已取消关闭"); return; }
+        }
         const ok = await ctx.saveCurrent();
         if (!ok) return;
         captureCurrent();
@@ -226,10 +285,12 @@ export function initDocTabs(ctx) {
       }
     }
 
+    const closingActive = S.docId === target.docId;
     sessions.delete(k);
     const idx = order.indexOf(k);
     if (idx >= 0) order.splice(idx, 1);
     switchSeq++;
+    notifyContextChange();
     try { await invoke("close_document", { docId: target.docId }); } catch {}
 
     if (order.length === 0) {
@@ -240,7 +301,7 @@ export function initDocTabs(ctx) {
       setStatus("已关闭文档标签");
       return;
     }
-    if (isActive || !S.docId) {
+    if (closingActive || !S.docId) {
       S.docId = null;
       activeKey = null;
       const nextK = order[Math.min(idx, order.length - 1)];
@@ -262,13 +323,15 @@ export function initDocTabs(ctx) {
   document.getElementById("btn-doctab-new").onclick = () => openInNewTab();
 
   window.addEventListener("keydown", (e) => {
-    if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (!e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
     const key = (e.key || "").toLowerCase();
     if (key !== "t" && key !== "w") return;
     const modalOpen = ["text-modal", "confirm-modal"].some((id) => {
       const el = document.getElementById(id);
       return el && !el.classList.contains("hidden");
-    });
+    }) || !!document.getElementById("fr-preview-modal")
+      || document.getElementById("backstage")?.classList.contains("open")
+      || !!document.querySelector(".pcm-modal:not(.hidden), .awm-modal:not(.hidden), .ocrm-modal:not(.hidden), .psm-modal:not(.hidden), #page-organizer-modal:not(.hidden)");
     if (modalOpen) return;
     if (key === "t") {
       e.preventDefault();
@@ -313,10 +376,51 @@ export function initDocTabs(ctx) {
     switchTab,
     closeTab,
     openInNewTab,
+    has(docId) { return sessions.has(String(docId)); },
+    noteDirty(v) {
+      if (S.docId == null) return;
+      const k = String(S.docId);
+      if (!sessions.has(k)) return;
+      sessions.get(k).dirty = !!v;
+      updateTabLabel(k);
+    },
+    hasAnyDirty() {
+      return [...sessions.values()].some((s) => !!s.dirty) || (!!S.docId && !!S.dirty);
+    },
+    dirtyDocIds() {
+      captureCurrent();
+      return [...sessions.values()].filter((s) => !!s.dirty).map((s) => s.docId);
+    },
+    findByPath(path) {
+      const pk = normPathKey(path);
+      if (!pk) return null;
+      for (const k of order) {
+        const s = sessions.get(k);
+        if (s && s.filePath && normPathKey(s.filePath) === pk) return s.docId;
+      }
+      return null;
+    },
+    noteBackgroundUpdate(docId, b64, dirtyFlag) {
+      const k = String(docId);
+      const s = sessions.get(k);
+      if (!s) return;
+      if (typeof b64 === "string" && b64) s._base64 = b64;
+      if (dirtyFlag) s.dirty = true;
+      updateTabLabel(k);
+    },
+    noteBackgroundSaved(docId, filePath) {
+      const k = String(docId);
+      const s = sessions.get(k);
+      if (!s) return;
+      s.dirty = false;
+      if (filePath) { s.filePath = filePath; s.name = fileNameOf(filePath); }
+      updateTabLabel(k);
+      renderBar();
+    },
     async openPathInTab(path) {
       if (!path || typeof path !== "string") throw new Error("path must be a non-empty string");
       captureCurrent();
-      await ctx.openPath(path);
+      await ctx.openPath(path, { forceNew: true });
       return S.docId;
     },
     list() { return order.map((k) => ({ docId: sessions.get(k)?.docId, name: sessions.get(k)?.name, dirty: sessions.get(k)?.dirty, active: k === String(S.docId) })); },
