@@ -545,9 +545,9 @@ export function initAnnotReview(ctx) {
     return true;
   }
 
-  async function exportAnnotsCsv() {
+  async function exportAnnotsCsv(savePathOpt) {
     if (!S.docId) { setStatus("请先打开 PDF"); return; }
-    const path = await ctx.saveDialog({ defaultPath: "批注列表.csv", filters: [{ name: "CSV 表格 (Excel 可直接打开)", extensions: ["csv"] }] });
+    const path = (typeof savePathOpt === "string" && savePathOpt) ? savePathOpt : await ctx.saveDialog({ defaultPath: "批注列表.csv", filters: [{ name: "CSV 表格 (Excel 可直接打开)", extensions: ["csv"] }] });
     if (!path) return;
     const pdfItems = Array.isArray(S.pdfAnnots) ? S.pdfAnnots : [];
     const activeFilter = filterState.type !== "all" || filterState.state !== "all" || !!filterState.q.trim();

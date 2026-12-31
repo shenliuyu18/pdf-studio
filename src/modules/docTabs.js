@@ -313,6 +313,12 @@ export function initDocTabs(ctx) {
     switchTab,
     closeTab,
     openInNewTab,
+    async openPathInTab(path) {
+      if (!path || typeof path !== "string") throw new Error("path must be a non-empty string");
+      captureCurrent();
+      await ctx.openPath(path);
+      return S.docId;
+    },
     list() { return order.map((k) => ({ docId: sessions.get(k)?.docId, name: sessions.get(k)?.name, dirty: sessions.get(k)?.dirty, active: k === String(S.docId) })); },
     activeId() { return activeKey; },
   };

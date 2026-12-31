@@ -1789,7 +1789,7 @@ initConvertStudio({ ...proPanelCtx, pickRegion });
 initProSignTools({ ...proPanelCtx, pickRegion });
 initActionWizard({ ...proPanelCtx, pickRegion });
 initRibbonProExtras({ ...proPanelCtx, switchPanel: (p) => { if (UI.switchPanel) UI.switchPanel(p); } });
-initDocTabs({
+const docTabsCtl = initDocTabs({
   ...proPanelCtx,
   openPath,
   loadPdfBytes: (() => {
@@ -1818,6 +1818,10 @@ initDocTabs({
   saveCurrent: () => doSave(false),
   resetWorkspaceToEmpty: () => { if (UI.resetWorkspaceToEmpty) UI.resetWorkspaceToEmpty(); },
 });
+if (window.__pdfStudioDebug) {
+  window.__pdfStudioDebug.docTabs = docTabsCtl;
+  window.__pdfStudioDebug.exportAnnotsCsv = (p) => UI.annotReviewActions?.exportCsv(p);
+}
 initProProductivity({ ...proPanelCtx, refreshBookmarks });
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
