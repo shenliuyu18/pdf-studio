@@ -20,12 +20,14 @@ pub struct TextRun {
 #[derive(Debug, Clone, Default)]
 struct FontInfo {
     codelen: usize,
+    win_ansi: bool,
     to_uni: HashMap<u32, String>,
     reverse: HashMap<char, u32>,
 }
 
 struct RunMeta {
     op_index: usize,
+    op_name: String,
     pos_op: Option<usize>,
     pos_is_tm: bool,
     x: f32,
@@ -71,35 +73,83 @@ fn hex_first_u32(tok: &str) -> Option<u32> {
     }
 }
 
+fn cmap_tokens(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_hex = false;
+    for ch in s.chars() {
+        if in_hex {
+            cur.push(ch);
+            if ch == '>' {
+                out.push(std::mem::take(&mut cur));
+                in_hex = false;
+            }
+        } else if ch == '<' {
+            if !cur.is_empty() { out.push(std::mem::take(&mut cur)); }
+            cur.push('<');
+            in_hex = true;
+        } else if ch == '[' || ch == ']' {
+            if !cur.is_empty() { out.push(std::mem::take(&mut cur)); }
+            out.push(ch.to_string());
+        } else if ch.is_whitespace() {
+            if !cur.is_empty() { out.push(std::mem::take(&mut cur)); }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() { out.push(cur); }
+    out
+}
+
 fn parse_tounicode(s: &str, info: &mut FontInfo) {
-    let toks: Vec<&str> = s.split_whitespace().collect();
+    let toks = cmap_tokens(s);
     let mut i = 0;
     while i < toks.len() {
-        match toks[i] {
+        match toks[i].as_str() {
             "beginbfchar" => {
                 i += 1;
                 while i + 1 < toks.len() && toks[i] != "endbfchar" {
                     if toks[i].starts_with('<') && toks[i + 1].starts_with('<') {
-                        if let (Some(code), Some(u)) = (hex_to_u32(toks[i]), hex_to_unicode(toks[i + 1])) {
+                        if let (Some(code), Some(u)) = (hex_to_u32(&toks[i]), hex_to_unicode(&toks[i + 1])) {
                             info.to_uni.insert(code, u);
                         }
                     }
                     i += 2;
                 }
+                i = i.min(toks.len());
             }
             "beginbfrange" => {
                 i += 1;
                 while i + 2 < toks.len() && toks[i] != "endbfrange" {
-                    if toks[i].starts_with('<') && toks[i + 1].starts_with('<') && toks[i + 2].starts_with('<') {
-                        if let (Some(lo), Some(hi), Some(base)) = (hex_to_u32(toks[i]), hex_to_u32(toks[i + 1]), hex_first_u32(toks[i + 2])) {
+                    let lo = hex_to_u32(&toks[i]);
+                    let hi = hex_to_u32(&toks[i + 1]);
+                    i += 2;
+                    if i >= toks.len() || toks[i] == "endbfrange" { break; }
+                    match (lo, hi) {
+                        (Some(lo), Some(hi)) if toks[i] == "[" => {
+                            i += 1;
                             for c in lo..=hi {
-                                if let Some(ch) = char::from_u32(base.wrapping_add(c - lo)) {
-                                    info.to_uni.insert(c, ch.to_string());
+                                if i >= toks.len() || toks[i] == "]" || toks[i] == "endbfrange" { break; }
+                                if let Some(u) = hex_to_unicode(&toks[i]) {
+                                    info.to_uni.insert(c, u);
+                                }
+                                i += 1;
+                            }
+                            while i < toks.len() && toks[i] != "]" && toks[i] != "endbfrange" { i += 1; }
+                            if i < toks.len() && toks[i] == "]" { i += 1; }
+                        }
+                        (Some(lo), Some(hi)) => {
+                            if let Some(base) = hex_first_u32(&toks[i]) {
+                                for c in lo..=hi {
+                                    if let Some(ch) = char::from_u32(base.wrapping_add(c - lo)) {
+                                        info.to_uni.insert(c, ch.to_string());
+                                    }
                                 }
                             }
+                            i += 1;
                         }
+                        _ => { i += 1; }
                     }
-                    i += 3;
                 }
             }
             _ => i += 1,
@@ -119,8 +169,13 @@ fn page_font_dict(doc: &Document, page_id: lopdf::ObjectId) -> Option<lopdf::Dic
                     _ => None,
                 };
                 if let Some(rd) = rd {
-                    if let Ok(Object::Dictionary(fonts)) = rd.get(b"Font") {
-                        return Some(fonts.clone());
+                    if let Ok(fo) = rd.get(b"Font") {
+                        let fd = match fo {
+                            Object::Dictionary(f) => Some(f.clone()),
+                            Object::Reference(r) => doc.get_object(*r).ok().and_then(|o| o.as_dict().ok()).cloned(),
+                            _ => None,
+                        };
+                        if fd.is_some() { return fd; }
                     }
                 }
             }
@@ -150,12 +205,23 @@ fn collect_fonts(doc: &Document, page_id: lopdf::ObjectId) -> HashMap<String, Fo
             if let Some(fd) = fdict {
                 let mut info = FontInfo::default();
                 let is_identity = matches!(fd.get(b"Encoding").ok(), Some(Object::Name(n)) if n == b"Identity-H" || n == b"Identity-V");
+                info.win_ansi = match fd.get(b"Encoding").ok() {
+                    Some(Object::Name(n)) => n == b"WinAnsiEncoding",
+                    Some(Object::Dictionary(ed)) => matches!(ed.get(b"BaseEncoding").ok(), Some(Object::Name(n)) if n == b"WinAnsiEncoding"),
+                    _ => false,
+                };
                 let mut has_tu = false;
-                if let Ok(Object::Reference(tu)) = fd.get(b"ToUnicode") {
-                    if let Ok(s) = doc.get_object(*tu).and_then(|o| o.as_stream()) {
-                        let t = String::from_utf8_lossy(&s.content).to_string();
+                if let Ok(tu) = fd.get(b"ToUnicode") {
+                    let stream = match tu {
+                        Object::Reference(r) => doc.get_object(*r).ok().and_then(|o| o.as_stream().ok()),
+                        Object::Stream(st) => Some(st),
+                        _ => None,
+                    };
+                    if let Some(st) = stream {
+                        let raw_tu = st.decompressed_content().unwrap_or_else(|_| st.content.clone());
+                        let t = String::from_utf8_lossy(&raw_tu).to_string();
                         parse_tounicode(&t, &mut info);
-                        has_tu = true;
+                        has_tu = !info.to_uni.is_empty();
                     }
                 }
                 info.codelen = if is_identity {
@@ -197,6 +263,7 @@ fn decode_with(fonts: &HashMap<String, FontInfo>, fname: &str, bytes: &[u8]) -> 
             }
             s
         }
+        Some(fi) if fi.win_ansi => bytes.iter().map(|&c| winansi_char(c)).collect(),
         _ => {
             if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
                 let u: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
@@ -208,27 +275,77 @@ fn decode_with(fonts: &HashMap<String, FontInfo>, fname: &str, bytes: &[u8]) -> 
     }
 }
 
-fn encode_with(fonts: &HashMap<String, FontInfo>, fname: &str, text: &str) -> Object {
-    if let Some(fi) = fonts.get(fname) {
-        if fi.codelen == 2 && !fi.reverse.is_empty() {
-            let mut bytes: Vec<u8> = Vec::new();
-            for ch in text.chars() {
-                let code = fi.reverse.get(&ch).copied().unwrap_or(0x003F);
-                bytes.extend_from_slice(&(code as u16).to_be_bytes());
-            }
-            return Object::String(bytes, StringFormat::Hexadecimal);
-        } else if !fi.reverse.is_empty() {
-            let mut bytes: Vec<u8> = Vec::new();
-            for ch in text.chars() {
-                let code = fi.reverse.get(&ch).copied().unwrap_or(0x3F);
-                bytes.push((code & 0xFF) as u8);
-            }
-            return Object::String(bytes, StringFormat::Literal);
+fn winansi_char(b: u8) -> char {
+    match b {
+        0x80 => '\u{20AC}', 0x82 => '\u{201A}', 0x83 => '\u{0192}', 0x84 => '\u{201E}',
+        0x85 => '\u{2026}', 0x86 => '\u{2020}', 0x87 => '\u{2021}', 0x88 => '\u{02C6}',
+        0x89 => '\u{2030}', 0x8A => '\u{0160}', 0x8B => '\u{2039}', 0x8C => '\u{0152}',
+        0x8E => '\u{017D}', 0x91 => '\u{2018}', 0x92 => '\u{2019}', 0x93 => '\u{201C}',
+        0x94 => '\u{201D}', 0x95 => '\u{2022}', 0x96 => '\u{2013}', 0x97 => '\u{2014}',
+        0x98 => '\u{02DC}', 0x99 => '\u{2122}', 0x9A => '\u{0161}', 0x9B => '\u{203A}',
+        0x9C => '\u{0153}', 0x9E => '\u{017E}', 0x9F => '\u{0178}',
+        _ => b as char,
+    }
+}
+
+fn char_to_winansi(ch: char) -> Option<u8> {
+    let u = ch as u32;
+    if (0x20..0x80).contains(&u) || (0xA0..=0xFF).contains(&u) {
+        return Some(u as u8);
+    }
+    (0x80u8..=0x9F).find(|&b| winansi_char(b) == ch)
+}
+
+fn encode_char(fi: Option<&FontInfo>, ch: char) -> Option<u32> {
+    if let Some(f) = fi {
+        let code_max = if f.codelen == 2 { 0xFFFF } else { 0xFF };
+        if let Some(&c) = f.reverse.get(&ch) {
+            if c <= code_max { return Some(c); }
+        }
+        if f.codelen == 2 { return None; }
+        if f.win_ansi { return char_to_winansi(ch).map(|b| b as u32); }
+        if !f.to_uni.is_empty() { return None; }
+        let u = ch as u32;
+        if (0x20..=0x7E).contains(&u) || (0xA0..=0xFF).contains(&u) { Some(u) } else { None }
+    } else {
+        let u = ch as u32;
+        if (0x20..=0x7E).contains(&u) || (0xA0..=0xFF).contains(&u) { Some(u) } else { None }
+    }
+}
+
+fn encode_with(fonts: &HashMap<String, FontInfo>, fname: &str, text: &str) -> Result<Object> {
+    let fi = fonts.get(fname);
+    let two_byte = fi.map(|f| f.codelen == 2).unwrap_or(false);
+    let mut bytes: Vec<u8> = Vec::new();
+    for ch in text.chars() {
+        let code = encode_char(fi, ch).ok_or_else(|| {
+            PdfError::msg(format!("原字体编码不包含字符「{ch}」的字形映射，已拒绝写入以避免出现问号乱码"))
+        })?;
+        if two_byte {
+            if code > 0xFFFF { return Err(PdfError::msg("CID 编码超出 2 字节范围")); }
+            bytes.extend_from_slice(&(code as u16).to_be_bytes());
+        } else {
+            bytes.push((code & 0xFF) as u8);
         }
     }
-    // fallback latin1
-    let bytes: Vec<u8> = text.chars().map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect();
-    Object::String(bytes, StringFormat::Literal)
+    Ok(Object::String(bytes, if two_byte { StringFormat::Hexadecimal } else { StringFormat::Literal }))
+}
+
+fn approx_text_width(text: &str, size: f32) -> f32 {
+    text.chars().map(|c| if (c as u32) >= 0x2E80 { size } else { size * 0.5 }).sum()
+}
+
+fn replace_op_for_run(orig_op: &str, orig_operands: &[Object], encoded: Object) -> Operation {
+    match orig_op {
+        "'" => Operation::new("'", vec![encoded]),
+        "\"" => {
+            let mut ops: Vec<Object> = orig_operands.iter().take(2).cloned().collect();
+            while ops.len() < 2 { ops.push(Object::Integer(0)); }
+            ops.push(encoded);
+            Operation::new("\"", ops)
+        }
+        _ => Operation::new("Tj", vec![encoded]),
+    }
 }
 
 fn parse_runs(doc: &Document, page_id: lopdf::ObjectId, fonts: &HashMap<String, FontInfo>) -> Result<(Vec<RunMeta>, Content)> {
@@ -289,37 +406,62 @@ fn parse_runs(doc: &Document, page_id: lopdf::ObjectId, fonts: &HashMap<String, 
                 tm = tlm;
             }
             "Tj" | "'" | "\"" => {
+                if op.operator != "Tj" {
+                    tlm[4] += -leading * tlm[2];
+                    tlm[5] += -leading * tlm[3];
+                    tm = tlm;
+                }
                 if let Some(Object::String(b, _)) = op.operands.last() {
+                    let text = decode_with(fonts, &font, b);
                     runs.push(RunMeta {
                         op_index: i,
+                        op_name: op.operator.clone(),
                         pos_op,
                         pos_is_tm,
                         x: tm[4],
                         y: tm[5],
                         size,
                         font: font.clone(),
-                        text: decode_with(fonts, &font, b),
+                        text: text.clone(),
                     });
+                    let adv = approx_text_width(&text, size);
+                    tm[4] += tm[0] * adv;
+                    tm[5] += tm[1] * adv;
                 }
             }
             "TJ" => {
                 if let Some(Object::Array(arr)) = op.operands.last() {
-                    let mut raw: Vec<u8> = Vec::new();
+                    let mut full = String::new();
+                    let mut adv = 0.0f32;
                     for o in arr {
-                        if let Object::String(b, _) = o {
-                            raw.extend_from_slice(b);
+                        match o {
+                            Object::String(b, _) => {
+                                let seg = decode_with(fonts, &font, b);
+                                adv += approx_text_width(&seg, size);
+                                full.push_str(&seg);
+                            }
+                            _ => {
+                                let k = num(o);
+                                if k < -180.0 && !full.is_empty() && !full.ends_with(char::is_whitespace) {
+                                    full.push(' ');
+                                }
+                                adv += -k / 1000.0 * size;
+                            }
                         }
                     }
                     runs.push(RunMeta {
                         op_index: i,
+                        op_name: op.operator.clone(),
                         pos_op,
                         pos_is_tm,
                         x: tm[4],
                         y: tm[5],
                         size,
                         font: font.clone(),
-                        text: decode_with(fonts, &font, &raw),
+                        text: full.clone(),
                     });
+                    tm[4] += tm[0] * adv;
+                    tm[5] += tm[1] * adv;
                 }
             }
             _ => {}
@@ -360,9 +502,9 @@ pub fn edit_text_run_reflow(doc: &mut Document, page: u32, run_index: usize, new
     let fonts = collect_fonts(doc, id);
     let (runs, mut content) = parse_runs(doc, id, &fonts)?;
     let meta = runs.get(run_index).ok_or_else(|| PdfError::msg("text run index out of range"))?;
-    let obj = encode_with(&fonts, &meta.font, new_text);
+    let obj = encode_with(&fonts, &meta.font, new_text)?;
     if let Some(op) = content.operations.get_mut(meta.op_index) {
-        *op = Operation::new("Tj", vec![obj]);
+        *op = replace_op_for_run(&meta.op_name, &op.operands, obj);
     }
     if reflow {
         let delta = (new_text.chars().count() as f32 - meta.text.chars().count() as f32) * meta.size * 0.5;
@@ -397,9 +539,9 @@ pub fn edit_text_runs_batch(doc: &mut Document, page: u32, replacements: &[(usiz
     let mut applied = 0usize;
     for (run_index, new_text) in replacements {
         let meta = runs.get(*run_index).ok_or_else(|| PdfError::msg("text run index out of range"))?;
-        let obj = encode_with(&fonts, &meta.font, new_text);
+        let obj = encode_with(&fonts, &meta.font, new_text)?;
         if let Some(op) = content.operations.get_mut(meta.op_index) {
-            *op = Operation::new("Tj", vec![obj]);
+            *op = replace_op_for_run(&meta.op_name, &op.operands, obj);
             applied += 1;
         }
     }
@@ -431,6 +573,160 @@ pub fn replace_substr(text: &str, query: &str, replacement: &str, match_case: bo
         i += 1;
     }
     (out, count)
+}
+
+#[derive(Debug, Clone)]
+pub struct FindReplacePlanItem {
+    pub run_index: usize,
+    pub old_snippet: String,
+    pub new_snippet: String,
+    pub matched_text: String,
+}
+
+#[derive(Debug, Default)]
+pub struct PageFindReplacePlan {
+    pub replacements: Vec<(usize, String)>,
+    pub matched: usize,
+    pub skipped_unencodable: usize,
+    pub items: Vec<FindReplacePlanItem>,
+}
+
+pub fn plan_page_find_replace(doc: &Document, page: u32, query: &str, replacement: &str, match_case: bool) -> Result<PageFindReplacePlan> {
+    let id = doc.get_pages().get(&page).copied().ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
+    let fonts = collect_fonts(doc, id);
+    let (runs, _content) = parse_runs(doc, id, &fonts)?;
+    let mut plan = PageFindReplacePlan::default();
+    if query.is_empty() || runs.is_empty() { return Ok(plan); }
+    let q_chars: Vec<char> = query.chars().collect();
+    let q_lower: String = query.to_lowercase();
+
+    // Group adjacent same-font text runs on the same baseline so phrases split across Tj/TJ can match.
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..runs.len() {
+        let mut start_new = true;
+        if let Some(last_g) = groups.last() {
+            let pi = *last_g.last().unwrap();
+            let p = &runs[pi];
+            let c = &runs[i];
+            let sz = p.size.max(c.size).max(4.0);
+            let op_gap = c.op_index.saturating_sub(p.op_index);
+            if c.font == p.font && op_gap >= 1 && op_gap <= 8
+                && (c.y - p.y).abs() < sz * 0.25
+                && c.x >= p.x - sz * 0.5
+                && (c.x - p.x) < sz * 24.0
+            {
+                start_new = false;
+            }
+        }
+        if start_new { groups.push(vec![i]); } else { groups.last_mut().unwrap().push(i); }
+    }
+
+    for g in &groups {
+        if g.is_empty() { continue; }
+        let mut g_chars: Vec<char> = Vec::new();
+        let mut run_gs: Vec<usize> = Vec::with_capacity(g.len());
+        let mut run_chars: Vec<Vec<char>> = Vec::with_capacity(g.len());
+        for &ri in g {
+            let rc: Vec<char> = runs[ri].text.chars().collect();
+            run_gs.push(g_chars.len());
+            g_chars.extend_from_slice(&rc);
+            run_chars.push(rc);
+        }
+        let qlen = q_chars.len();
+        if qlen == 0 || g_chars.len() < qlen { continue; }
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        let mut pos = 0usize;
+        while pos + qlen <= g_chars.len() {
+            if match_case {
+                if g_chars[pos..pos + qlen] == q_chars[..] {
+                    spans.push((pos, pos + qlen));
+                    pos += qlen;
+                    continue;
+                }
+            } else {
+                let window: String = g_chars[pos..pos + qlen].iter().collect();
+                if window.to_lowercase() == q_lower {
+                    spans.push((pos, pos + qlen));
+                    pos += qlen;
+                    continue;
+                }
+            }
+            pos += 1;
+        }
+        if spans.is_empty() { continue; }
+
+        let mut accepted: Vec<(usize, usize)> = Vec::new();
+        for &(s, e) in &spans {
+            // Locate run span intersections; group char spans are contiguous per run.
+            let mut touched: Vec<usize> = Vec::new();
+            for k in 0..g.len() {
+                let gs = run_gs[k];
+                let ge = gs + run_chars[k].len();
+                if ge > s && gs < e { touched.push(k); }
+            }
+            if touched.is_empty() { continue; }
+            let k_start = *touched.first().unwrap();
+            let mut encodable = true;
+            for &k in &touched {
+                let gs = run_gs[k];
+                let ls = s.max(gs) - gs;
+                let le = e.min(gs + run_chars[k].len()) - gs;
+                let mut cand = String::with_capacity(run_chars[k].len() * 2);
+                cand.extend(run_chars[k][..ls].iter());
+                if k == k_start { cand.push_str(replacement); }
+                cand.extend(run_chars[k][le..].iter());
+                if encode_with(&fonts, &runs[g[k]].font, &cand).is_err() {
+                    encodable = false;
+                    break;
+                }
+            }
+            if !encodable {
+                plan.skipped_unencodable += 1;
+                continue;
+            }
+            accepted.push((s, e));
+            let cs = s.saturating_sub(20);
+            let ce = (e + 20).min(g_chars.len());
+            let pre: String = g_chars[cs..s].iter().collect();
+            let mid: String = g_chars[s..e].iter().collect();
+            let post: String = g_chars[e..ce].iter().collect();
+            let ell_l = if cs > 0 { "…" } else { "" };
+            let ell_r = if ce < g_chars.len() { "…" } else { "" };
+            plan.items.push(FindReplacePlanItem {
+                run_index: g[k_start],
+                old_snippet: format!("{ell_l}{pre}{mid}{post}{ell_r}"),
+                new_snippet: format!("{ell_l}{pre}{replacement}{post}{ell_r}"),
+                matched_text: mid,
+            });
+        }
+        if accepted.is_empty() { continue; }
+        plan.matched += accepted.len();
+
+        for k in 0..g.len() {
+            let gs = run_gs[k];
+            let ge = gs + run_chars[k].len();
+            let mut cursor = gs;
+            let mut out = String::new();
+            for &(s, e) in &accepted {
+                if e <= cursor || e <= gs { continue; }
+                if s >= ge { break; }
+                let keep_end = s.max(cursor).min(ge);
+                out.extend(run_chars[k][(cursor - gs)..(keep_end - gs)].iter());
+                if s >= gs && s < ge {
+                    out.push_str(replacement);
+                }
+                cursor = e.min(ge);
+                if cursor >= ge { break; }
+            }
+            if cursor < ge {
+                out.extend(run_chars[k][(cursor - gs)..].iter());
+            }
+            if out != runs[g[k]].text {
+                plan.replacements.push((g[k], out));
+            }
+        }
+    }
+    Ok(plan)
 }
 
 fn esc(s: &str) -> String {
@@ -700,5 +996,90 @@ mod tests {
         let d = Document::load_mem(&crate::save_to_bytes(&doc).unwrap()).unwrap();
         let txt = crate::extract_text(&d).join(" ");
         assert!(txt.contains("ABC") && txt.contains("DEF"), "got {txt}");
+    }
+
+    #[test]
+    fn cross_run_phrase_match_and_apply() {
+        let mut doc = build("BT /F1 12 Tf 1 0 0 1 72 700 Tm (quick) Tj 1 0 0 1 108 700 Tm ( brown) Tj 1 0 0 1 220 700 Tm ( fox) Tj ET");
+        let plan = plan_page_find_replace(&doc, 1, "quick brown", "RED fox", false).unwrap();
+        assert_eq!(plan.matched, 1, "cross-run phrase must match: {}", plan.matched);
+        assert_eq!(plan.skipped_unencodable, 0);
+        assert_eq!(plan.replacements.len(), 2, "match spans 2 runs");
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].matched_text, "quick brown");
+        let n = edit_text_runs_batch(&mut doc, 1, &plan.replacements).unwrap();
+        assert_eq!(n, 2);
+        let d = Document::load_mem(&crate::save_to_bytes(&doc).unwrap()).unwrap();
+        let runs2 = analyze_text_runs(&d, 1).unwrap();
+        let joined: String = runs2.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("");
+        assert!(joined.contains("RED fox fox") || joined.contains("RED fox"), "unexpected joined: {joined:?}");
+        assert!(!joined.contains("quick"), "old phrase removed: {joined:?}");
+    }
+
+    #[test]
+    fn unencodable_cjk_into_latin_font_is_rejected_not_question_mark() {
+        let mut doc = build("BT /F1 12 Tf 72 700 Td (Alpha Beta) Tj ET");
+        let plan = plan_page_find_replace(&doc, 1, "Alpha", "中文", false).unwrap();
+        assert_eq!(plan.matched, 0, "unencodable replacement must not be counted as matched");
+        assert_eq!(plan.skipped_unencodable, 1);
+        assert!(plan.replacements.is_empty(), "nothing partial applied");
+        assert!(edit_text_run(&mut doc, 1, 0, "中文").is_err(), "manual edit must error on missing glyph");
+        let t = crate::extract_text(&doc)[0].to_string();
+        assert!(t.contains("Alpha"), "original text untouched: {t:?}");
+    }
+
+    #[test]
+    fn quote_operator_preserves_line_break_semantics() {
+        let mut doc = build("BT /F1 12 Tf 72 720 Td 14 TL (Head) Tj (LineA) ' ET");
+        let runs = analyze_text_runs(&doc, 1).unwrap();
+        assert_eq!(runs.len(), 2);
+        edit_text_runs_batch(&mut doc, 1, &[(1, "NewA".to_string())]).unwrap();
+        let d = Document::load_mem(&crate::save_to_bytes(&doc).unwrap()).unwrap();
+        let content = Content::decode(&d.get_page_content(d.get_pages()[&1])).unwrap();
+        assert!(content.operations.iter().any(|op| op.operator == "'"), "apostrophe operator must be preserved");
+        let y1 = analyze_text_runs(&d, 1).unwrap();
+        assert!(y1[0].y - y1[1].y > 10.0, "second line must still advance below first line: {} vs {}", y1[0].y, y1[1].y);
+    }
+
+    #[test]
+    fn bfrange_array_and_indirect_font_dict_decoding() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let cmap = b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <10> <12> [<4E2D> <4E2D> <6587>] endbfrange".to_vec();
+        let cmap_id = doc.add_object(lopdf::Stream::new(dictionary! {}, cmap.to_vec()));
+        let fid = doc.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Custom","ToUnicode"=>Object::Reference(cmap_id)});
+        let fonts_id = doc.add_object(dictionary! {"F1"=>Object::Reference(fid)});
+        let cid = doc.add_object(lopdf::Stream::new(dictionary! {}, b"BT /F1 12 Tf 72 700 Td <10> Tj ET".to_vec()));
+        let pid = doc.add_object(dictionary! {
+            "Type"=>"Page","Parent"=>Object::Reference(pages_id),
+            "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
+            "Resources"=>dictionary!{"Font"=>Object::Reference(fonts_id)},
+            "Contents"=>Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {"Type"=>"Pages","Kids"=>vec![Object::Reference(pid)],"Count"=>1}));
+        let cat = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>Object::Reference(pages_id)});
+        doc.trailer.set("Root", Object::Reference(cat));
+        let runs = analyze_text_runs(&doc, 1).unwrap();
+        assert_eq!(runs[0].text, "中", "indirect Font dict + bfrange array must decode");
+    }
+
+    #[test]
+    fn winansi_quotes_decoded_without_tounicode() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let fid = doc.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"});
+        let mut cb = b"BT /F1 12 Tf 72 700 Td (".to_vec(); cb.extend_from_slice(&[0x93, 0x48, 0x69, 0x94]); cb.extend_from_slice(b") Tj ET"); let cid = doc.add_object(lopdf::Stream::new(dictionary! {}, cb));
+        let pid = doc.add_object(dictionary! {
+            "Type"=>"Page","Parent"=>Object::Reference(pages_id),"MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
+            "Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>Object::Reference(fid)}},"Contents"=>Object::Reference(cid),
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {"Type"=>"Pages","Kids"=>vec![Object::Reference(pid)],"Count"=>1}));
+        let cat = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>Object::Reference(pages_id)});
+        doc.trailer.set("Root", Object::Reference(cat));
+        let runs = analyze_text_runs(&doc, 1).unwrap();
+        assert_eq!(runs[0].text, "“Hi”");
+        edit_text_run(&mut doc, 1, 0, "“Yo” – €").unwrap();
+        let d = Document::load_mem(&crate::save_to_bytes(&doc).unwrap()).unwrap();
+        assert_eq!(analyze_text_runs(&d, 1).unwrap()[0].text, "“Yo” – €");
     }
 }

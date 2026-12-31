@@ -451,6 +451,7 @@ export function initAnnotReview(ctx) {
 
   // ------------------------------------------------------------------ comments review panel
   const filterState = { type: "all", state: "all", q: "" };
+  let lastFilterDocId = null;
   let filterBarEl = null;
   let lastTypeSig = "";
 
@@ -471,10 +472,13 @@ export function initAnnotReview(ctx) {
   function applyFilterToCards() {
     const box = document.getElementById("comments-list");
     if (!box) return;
+    const pdfItems = Array.isArray(S.pdfAnnots) ? S.pdfAnnots : [];
+    const byId = new Map(pdfItems.map((i) => [i.id, i]));
     const cards = [...box.querySelectorAll(".citem")];
     let shown = 0;
     for (const c of cards) {
-      const ok = cardMatches(c);
+      const pdfItem = c.dataset.annotId ? byId.get(c.dataset.annotId) : null;
+      const ok = pdfItem ? itemMatchesFilter(pdfItem, pdfItems) : cardMatches(c);
       c.style.display = ok ? "" : "none";
       if (ok) shown++;
     }
@@ -547,14 +551,20 @@ export function initAnnotReview(ctx) {
 
   async function exportAnnotsCsv(savePathOpt) {
     if (!S.docId) { setStatus("请先打开 PDF"); return; }
-    const path = (typeof savePathOpt === "string" && savePathOpt) ? savePathOpt : await ctx.saveDialog({ defaultPath: "批注列表.csv", filters: [{ name: "CSV 表格 (Excel 可直接打开)", extensions: ["csv"] }] });
-    if (!path) return;
+    const docId0 = S.docId;
     const pdfItems = Array.isArray(S.pdfAnnots) ? S.pdfAnnots : [];
     const activeFilter = filterState.type !== "all" || filterState.state !== "all" || !!filterState.q.trim();
     const ids = activeFilter ? pdfItems.filter((i) => !i.inReplyTo && itemMatchesFilter(i, pdfItems)).map((i) => i.id) : null;
+    if (activeFilter && ids.length === 0) {
+      setStatus("当前筛选条件下没有已写入 PDF 的批注可导出");
+      return 0;
+    }
+    const path = (typeof savePathOpt === "string" && savePathOpt) ? savePathOpt : await ctx.saveDialog({ defaultPath: "批注列表.csv", filters: [{ name: "CSV 表格 (Excel 可直接打开)", extensions: ["csv"] }] });
+    if (!path) return;
     try {
-      const n = await invoke("pdf_annot_export_csv", { docId: S.docId, savePath: path, ids });
-      setStatus(`已导出 ${n} 条批注到 CSV${activeFilter ? "（当前筛选结果）" : "（全部批注）"}`);
+      const n = await invoke("pdf_annot_export_csv", { docId: docId0, savePath: path, ids });
+      const sessNote = (Array.isArray(S.annots) && S.annots.length) ? "（不含未转存的会话批注）" : "";
+      setStatus(`已导出 ${n} 条批注到 CSV${activeFilter ? "（当前筛选结果）" : "（全部批注）"}${sessNote}`);
       return n;
     } catch (e) { setStatus("导出批注 CSV 失败: " + e); }
   }
@@ -640,9 +650,22 @@ export function initAnnotReview(ctx) {
     barBtn("压平", "将所有批注固化到页面内容（不可再单独编辑）", reviewActions.flatten);
     box.appendChild(bar);
     box.appendChild(ensureFilterBar());
+    if (lastFilterDocId !== S.docId) {
+      lastFilterDocId = S.docId;
+      filterState.type = "all";
+      filterState.state = "all";
+      filterState.q = "";
+      filterBarEl.querySelector(".ar-f-type").value = "all";
+      filterBarEl.querySelector(".ar-f-state").value = "all";
+      filterBarEl.querySelector(".ar-f-q").value = "";
+    }
     syncTypeOptions(pdfItems);
 
     if (!pdfItems.length && !sess.length) {
+      const staleNoMatch = box.querySelector(".ar-no-match");
+      if (staleNoMatch) staleNoMatch.remove();
+      const cnt = filterBarEl && filterBarEl.querySelector(".ar-f-count");
+      if (cnt) cnt.textContent = "显示 0 / 0 条";
       const empty = document.createElement("div");
       empty.className = "pempty";
       empty.textContent = "暂无批注\n在「批注」选项卡中添加高亮、画笔或文字批注";

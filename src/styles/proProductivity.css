@@ -1,16 +1,23 @@
-#btn-page-background input[type="color"], .mf-ctrl input[type="color"] { width: 100%; height: 28px; padding: 2px 4px; border: 1px solid var(--border-strong, #bbb); border-radius: 4px; background: var(--surface, #fff); cursor: pointer; }
+/* Color field pair (picker + hex text input) inside shared openModal: keep picker compact so hex input stays readable. */
+#text-modal .mf-ctrl .mf-color-wrap { display: flex; align-items: center; gap: 8px; width: 100%; }
+#text-modal .mf-ctrl .mf-color-wrap input[type="color"] { flex: 0 0 38px; width: 38px; min-width: 38px; height: 30px; padding: 2px 3px; border: 1px solid var(--border-strong, #bbb); border-radius: 4px; background: var(--surface, #fff); cursor: pointer; }
+#text-modal .mf-ctrl .mf-color-wrap .mf-input { flex: 1 1 auto; width: auto; min-width: 0; }
+
 #fr-preview-modal {
-  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.34); display: flex; align-items: center; justify-content: center; z-index: 450;
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.34); display: flex; align-items: center; justify-content: center;
+  z-index: 390; /* below #text-modal (400) and #confirm-modal (440) so stacked dialogs never hide behind preview */
   animation: f2-fade-in 150ms var(--ease-decel, ease-out);
 }
-.fr-card { width: min(680px, 94vw); max-height: 84vh; display: flex; flex-direction: column; }
-.fr-summary { font-size: 12.5px; color: var(--text, #222); margin-bottom: 8px; }
+.fr-card { width: min(720px, 94vw); max-height: 84vh; display: flex; flex-direction: column; }
+.fr-summary { font-size: 12.5px; color: var(--text, #222); margin-bottom: 8px; word-break: break-word; }
 .fr-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--border, rgba(0,0,0,.12)); border-radius: 5px; background: var(--surface, #fff); }
-.fr-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border, rgba(0,0,0,.06)); font-size: 12px; line-height: 1.45; }
+.fr-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border, rgba(0,0,0,.06)); font-size: 12.5px; line-height: 1.5; }
 .fr-row:last-child { border-bottom: none; }
-.fr-pg { flex: 0 0 62px; color: var(--text-2, #666); font-variant-numeric: tabular-nums; }
-.fr-old { flex: 1 1 45%; word-break: break-word; color: var(--text, #222); text-decoration: line-through; text-decoration-color: rgba(190,60,60,.5); }
+.fr-pg { flex: 0 0 58px; color: var(--text-2, #666); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.fr-old { flex: 1 1 46%; word-break: break-word; color: var(--text, #222); }
 .fr-arrow { color: var(--accent-text, #7353c6); flex: 0 0 auto; }
-.fr-new { flex: 1 1 45%; word-break: break-word; color: var(--accent-text, #7353c6); font-weight: 500; }
+.fr-new { flex: 1 1 46%; word-break: break-word; color: var(--text, #222); }
+.fr-hit { background: rgba(115, 83, 198, 0.22); color: inherit; border-radius: 2px; padding: 0 1px; }
 .fr-more { font-size: 11.5px; color: var(--text-2, #666); margin-top: 6px; }
-#fr-preview-modal .modal-actions { justify-content: flex-start; }
+.fr-skipped { font-size: 12px; color: #9a5b00; background: rgba(230, 160, 40, 0.12); border: 1px solid rgba(230, 160, 40, 0.32); border-radius: 4px; padding: 6px 8px; margin-top: 8px; line-height: 1.45; }
+#fr-preview-modal .modal-actions { justify-content: flex-start; gap: 8px; }

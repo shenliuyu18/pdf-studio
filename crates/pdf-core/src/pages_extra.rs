@@ -78,58 +78,76 @@ fn inherited_media_box(doc: &Document, page_id: ObjectId) -> [f64; 4] {
     [0.0, 0.0, 595.28, 841.89]
 }
 
-fn ensure_page_extgstate(doc: &mut Document, page_id: ObjectId, gs_name: &str, alpha: f64) -> Result<()> {
+fn resolve_dict(doc: &Document, o: &Object) -> Option<Dictionary> {
+    match o {
+        Object::Dictionary(d) => Some(d.clone()),
+        Object::Reference(r) => doc.get_object(*r).ok().and_then(|x| x.as_dict().ok()).cloned(),
+        _ => None,
+    }
+}
+
+fn inherited_resources(doc: &Document, page_id: ObjectId) -> Dictionary {
+    let mut cur = page_id;
+    for _ in 0..32 {
+        if let Ok(Object::Dictionary(d)) = doc.get_object(cur) {
+            if let Ok(res) = d.get(b"Resources") {
+                if let Some(rd) = resolve_dict(doc, res) { return rd; }
+            }
+            if let Ok(Object::Reference(p)) = d.get(b"Parent") {
+                cur = *p;
+                continue;
+            }
+        }
+        break;
+    }
+    dictionary! { "Font" => dictionary! {} }
+}
+
+fn ensure_page_extgstate(doc: &mut Document, page_id: ObjectId, alpha: f64) -> Result<String> {
+    // Clone resources and ExtGState into page-private dictionaries so inline/inherited/shared
+    // dictionaries keep all Font/XObject entries and never get mutated across pages.
+    let mut res_dict = inherited_resources(doc, page_id);
+    let mut extgs_dict = match res_dict.get(b"ExtGState") {
+        Ok(o) => resolve_dict(doc, o).unwrap_or_default(),
+        Err(_) => Dictionary::new(),
+    };
+    let mut idx = 1usize;
+    let gs_name = loop {
+        let cand = format!("PSBgGS{idx}");
+        if extgs_dict.get(cand.as_bytes()).is_err() { break cand; }
+        idx += 1;
+    };
     let gs_obj = dictionary! {
         "Type" => "ExtGState",
         "ca" => Object::Real(alpha.clamp(0.0, 1.0)),
         "CA" => Object::Real(alpha.clamp(0.0, 1.0)),
     };
     let gs_dict_id = doc.add_object(Object::Dictionary(gs_obj));
-    let mut gs_entry_id: Option<ObjectId> = None;
-    if let Ok(Object::Dictionary(pd)) = doc.get_object(page_id) {
-        if let Ok(res) = pd.get(b"Resources") {
-            match res {
-                Object::Reference(r) => gs_entry_id = Some(*r),
-                _ => {}
+    extgs_dict.set(gs_name.as_bytes(), Object::Reference(gs_dict_id));
+    let extgs_id = doc.add_object(Object::Dictionary(extgs_dict));
+    res_dict.set("ExtGState", Object::Reference(extgs_id));
+    let res_id = doc.add_object(Object::Dictionary(res_dict));
+    if let Ok(Object::Dictionary(pd)) = doc.get_object_mut(page_id) {
+        pd.set("Resources", Object::Reference(res_id));
+    } else {
+        return Err(PdfError::msg("无法更新页面资源字典"));
+    }
+    Ok(gs_name)
+}
+
+fn content_stream_items(doc: &Document, old: Option<Object>) -> Vec<Object> {
+    match old {
+        Some(Object::Array(existing)) => existing,
+        Some(Object::Reference(r)) => {
+            match doc.get_object(r) {
+                Ok(Object::Array(arr)) => arr.clone(),
+                Ok(Object::Stream(_)) => vec![Object::Reference(r)],
+                _ => Vec::new(),
             }
         }
+        Some(Object::Stream(_)) => Vec::new(), // inline stream dictionaries are non-standard in page Contents; omit rather than nest invalid refs
+        _ => Vec::new(),
     }
-    let target_res_id = if let Some(rid) = gs_entry_id {
-        rid
-    } else {
-        let rid = doc.add_object(dictionary! { "Font" => dictionary! {} });
-        if let Ok(Object::Dictionary(pd)) = doc.get_object_mut(page_id) {
-            pd.set("Resources", Object::Reference(rid));
-        }
-        rid
-    };
-    let existing_extgs: Option<Dictionary> = match doc.get_object(target_res_id) {
-        Ok(Object::Dictionary(res)) => match res.get(b"ExtGState") {
-            Ok(Object::Reference(r)) => None, // handled below via direct reference
-            Ok(Object::Dictionary(d)) => Some(d.clone()),
-            _ => None,
-        },
-        _ => None,
-    };
-    let existing_ref: Option<ObjectId> = match doc.get_object(target_res_id) {
-        Ok(Object::Dictionary(res)) => match res.get(b"ExtGState") {
-            Ok(Object::Reference(r)) => Some(*r),
-            _ => None,
-        },
-        _ => None,
-    };
-    let extgs_id = if let Some(r) = existing_ref {
-        r
-    } else {
-        doc.add_object(Object::Dictionary(existing_extgs.unwrap_or_default()))
-    };
-    if let Ok(Object::Dictionary(res)) = doc.get_object_mut(target_res_id) {
-        res.set("ExtGState", Object::Reference(extgs_id));
-    }
-    if let Ok(Object::Dictionary(ed)) = doc.get_object_mut(extgs_id) {
-        ed.set(gs_name.as_bytes(), Object::Reference(gs_dict_id));
-    }
-    Ok(())
 }
 
 pub fn set_page_background(doc: &mut Document, color_hex: &str, opacity: f32, pages: Option<&[u32]>) -> Result<usize> {
@@ -147,10 +165,9 @@ pub fn set_page_background(doc: &mut Document, color_hex: &str, opacity: f32, pa
         }
         _ => all_pages.keys().copied().collect(),
     };
-    let gs_name = "PSBgGS1";
     for p in &target {
         let page_id = *all_pages.get(p).unwrap();
-        ensure_page_extgstate(doc, page_id, gs_name, alpha)?;
+        let gs_name = ensure_page_extgstate(doc, page_id, alpha)?;
         let mb = inherited_media_box(doc, page_id);
         let (x0, y0, x1, y1) = (mb[0].min(mb[2]), mb[1].min(mb[3]), mb[0].max(mb[2]), mb[1].max(mb[3]));
         let w = (x1 - x0).max(1.0);
@@ -159,14 +176,10 @@ pub fn set_page_background(doc: &mut Document, color_hex: &str, opacity: f32, pa
             "q /{gs_name} gs {r:.4} {g:.4} {b:.4} rg {x0:.2} {y0:.2} {w:.2} {h:.2} re f Q\n"
         );
         let stream_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        let old = doc.get_object(page_id).ok().and_then(|o| o.as_dict().ok()).and_then(|d| d.get(b"Contents").ok().cloned());
+        let mut arr: Vec<Object> = vec![Object::Reference(stream_id)];
+        arr.extend(content_stream_items(doc, old));
         if let Ok(Object::Dictionary(d)) = doc.get_object_mut(page_id) {
-            let old = d.get(b"Contents").ok().cloned();
-            let mut arr: Vec<Object> = vec![Object::Reference(stream_id)];
-            match old {
-                Some(Object::Array(existing)) => arr.extend(existing),
-                Some(other) => arr.push(other),
-                None => {}
-            }
             d.set("Contents", Object::Array(arr));
         }
     }
@@ -180,25 +193,37 @@ pub fn set_page_labels(doc: &mut Document, style: &str, front_roman_pages: u32, 
         "upper-roman" => b"R",
         _ => return Err(PdfError::msg("不支持的页码标签样式")),
     };
-    let make_entry = |s: &[u8], st: i64| {
+    let total = doc.get_pages().len();
+    let front = (front_roman_pages as usize).min(total);
+    let pdf_str = |px: &str| -> Object {
+        if px.is_ascii() {
+            Object::String(px.as_bytes().to_vec(), lopdf::StringFormat::Literal)
+        } else {
+            let mut b = vec![0xFEu8, 0xFFu8];
+            for u in px.encode_utf16() { b.extend_from_slice(&u.to_be_bytes()); }
+            Object::String(b, lopdf::StringFormat::Hexadecimal)
+        }
+    };
+    let make_entry = |s: &[u8], st: i64, px: Option<&str>| {
         let mut d = Dictionary::new();
         d.set("S", Object::Name(s.to_vec()));
         d.set("St", Object::Integer(st.max(1)));
-        if let Some(px) = prefix.filter(|x| !x.is_empty()) {
-            let bs = px.as_bytes().to_vec();
-            d.set("P", Object::String(bs, lopdf::StringFormat::Literal));
+        if let Some(px) = px.filter(|x| !x.is_empty()) {
+            d.set("P", pdf_str(px));
         }
         Object::Dictionary(d)
     };
     let mut nums: Vec<Object> = Vec::new();
-    if front_roman_pages > 0 {
+    if front > 0 {
         nums.push(Object::Integer(0));
-        nums.push(make_entry(b"r", 1));
-        nums.push(Object::Integer(front_roman_pages as i64));
-        nums.push(make_entry(s_name, start));
+        nums.push(make_entry(b"r", 1, None));
+        if front < total {
+            nums.push(Object::Integer(front as i64));
+            nums.push(make_entry(s_name, start, prefix));
+        }
     } else {
         nums.push(Object::Integer(0));
-        nums.push(make_entry(s_name, start));
+        nums.push(make_entry(s_name, start, prefix));
     }
     let count = nums.len() / 2;
     let mut pl = Dictionary::new();
@@ -296,11 +321,19 @@ pub fn auto_bookmarks(doc: &mut Document, replace_existing: bool) -> Result<usiz
 }
 
 fn csv_field(s: &str) -> String {
-    let needs = s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r');
-    if needs {
-        format!("\"{}\"", s.replace('"', "\"\""))
+    // Neutralize spreadsheet formula injection (=, +, -, @ after leading spaces/tabs).
+    let trimmed = s.trim_start_matches([' ', '\t']);
+    let safe: std::borrow::Cow<'_, str> = if trimmed.starts_with(['=', '+', '-', '@']) {
+        std::borrow::Cow::Owned(format!("'{s}"))
     } else {
-        s.to_string()
+        std::borrow::Cow::Borrowed(s)
+    };
+    let v = safe.as_ref();
+    let needs = v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r');
+    if needs {
+        format!("\"{}\"", v.replace('"', "\"\""))
+    } else {
+        v.to_string()
     }
 }
 
@@ -460,5 +493,82 @@ mod tests {
         let csv = annots_to_csv(&items, None);
         assert!(csv.starts_with("序号,页码"));
         assert!(csv.contains("\"第一行,含\"\"引号\"\"\n第二行\""));
+    }
+
+    #[test]
+    fn background_preserves_inline_and_inherited_fonts_and_flattens_contents_ref() {
+        let mut doc = make_doc(&[
+            "BT /F1 12 Tf 72 700 Td (InlineRes) Tj ET",
+            "BT /F1 12 Tf 72 700 Td (InheritRes) Tj ET",
+        ]);
+        let pages = doc.get_pages();
+        let p1 = pages[&1];
+        let p2 = pages[&2];
+        // Page 1: inline Resources (already inline in make_doc) + Contents as Reference to an Array.
+        let s1 = doc.get_dictionary(p1).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+        let s2_extra = doc.add_object(Stream::new(dictionary! {}, b"q Q\n".to_vec()));
+        let arr_id = doc.add_object(Object::Array(vec![Object::Reference(s1), Object::Reference(s2_extra)]));
+        doc.get_object_mut(p1).unwrap().as_dict_mut().unwrap().set("Contents", Object::Reference(arr_id));
+
+        // Page 2: remove direct Resources and MediaBox so both must come from /Parent Pages node.
+        doc.get_object_mut(p2).unwrap().as_dict_mut().unwrap().remove(b"Resources");
+        doc.get_object_mut(p2).unwrap().as_dict_mut().unwrap().remove(b"MediaBox");
+        let pages_id = doc.get_object(p2).unwrap().as_dict().unwrap().get(b"Parent").unwrap().as_reference().unwrap();
+        // Use real font ref from page 1 for validity check instead of arbitrary id
+        let font_obj = doc.get_dictionary(p1).unwrap().get(b"Resources").unwrap().as_dict().unwrap().get(b"Font").unwrap().as_dict().unwrap().get(b"F1").unwrap().clone();
+        doc.get_object_mut(pages_id).unwrap().as_dict_mut().unwrap().set("Resources", dictionary! { "Font" => dictionary! { "F1" => font_obj } });
+
+        set_page_background(&mut doc, "#80c0ff", 0.5, Some(&[1, 2])).unwrap();
+
+        for pid in [p1, p2] {
+            let res = resolve_dict(&doc, doc.get_dictionary(pid).unwrap().get(b"Resources").unwrap()).unwrap();
+            let fonts = resolve_dict(&doc, res.get(b"Font").unwrap()).unwrap();
+            assert!(fonts.get(b"F1").is_ok(), "font resource must survive background on page {pid:?}");
+            let c_arr = doc.get_dictionary(pid).unwrap().get(b"Contents").unwrap().as_array().unwrap();
+            for item in c_arr {
+                assert!(matches!(item, Object::Reference(_)), "Contents array must contain stream refs, got {item:?}");
+            }
+        }
+        assert_eq!(doc.get_dictionary(p1).unwrap().get(b"Contents").unwrap().as_array().unwrap().len(), 3);
+        // Re-applying background a second time must create distinct ExtGState names instead of clobbering shared ones
+        set_page_background(&mut doc, "#00ff00", 0.8, Some(&[1])).unwrap();
+        let res1 = resolve_dict(&doc, doc.get_dictionary(p1).unwrap().get(b"Resources").unwrap()).unwrap();
+        let ext1 = resolve_dict(&doc, res1.get(b"ExtGState").unwrap()).unwrap();
+        assert!(ext1.len() >= 2, "second background gets its own ExtGState name: {}", ext1.len());
+    }
+
+    #[test]
+    fn page_labels_utf16_prefix_and_front_clamp() {
+        let mut doc = make_doc(&["BT (x) Tj", "BT (y) Tj"]);
+        assert_eq!(set_page_labels(&mut doc, "decimal", 5, 1, Some("附-")).unwrap(), 1);
+        let cat_id = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        let pl = doc.get_object(cat_id).unwrap().as_dict().unwrap().get(b"PageLabels").unwrap().as_dict().unwrap();
+        let nums = pl.get(b"Nums").unwrap().as_array().unwrap();
+        assert_eq!(nums.len(), 2, "front_roman_pages >= total must not emit out-of-range key");
+        assert_eq!(nums[0].as_i64().unwrap(), 0);
+
+        set_page_labels(&mut doc, "decimal", 0, 3, Some("附-")).unwrap();
+        let pl2 = doc.get_object(cat_id).unwrap().as_dict().unwrap().get(b"PageLabels").unwrap().as_dict().unwrap();
+        let nums2 = pl2.get(b"Nums").unwrap().as_array().unwrap();
+        let d = nums2[1].as_dict().unwrap();
+        if let Ok(Object::String(bs, _)) = d.get(b"P") {
+            assert_eq!(&bs[..2], &[0xFE, 0xFF]);
+        } else if let Ok(r) = d.get(b"P").and_then(|o| o.as_reference()) {
+            if let Ok(Object::String(bs, _)) = doc.get_object(r) { assert_eq!(&bs[..2], &[0xFE, 0xFF]); } else { panic!("expected string P"); }
+        } else { panic!("expected string P"); }
+    }
+
+    #[test]
+    fn csv_blocks_formula_injection() {
+        let items = vec![PdfAnnotItem {
+            id: "a1".into(), page: 1, subtype: "Text".into(), pdf_subtype: "Text".into(),
+            rect: [0.0, 0.0, 10.0, 10.0], color: [1.0, 0.0, 0.0], opacity: 1.0, line_width: 1.0,
+            contents: "=HYPERLINK(\"http://x\")".into(), title: "  @cmd".into(), subject: String::new(),
+            state: String::new(), quads: vec![], quad_raw: vec![], points: vec![], ink_paths: vec![],
+            in_reply_to: String::new(), flags: 0,
+        }];
+        let csv = annots_to_csv(&items, None);
+        assert!(csv.contains("'=HYPERLINK"), "formula must be neutralized: {csv}");
+        assert!(csv.contains("'  @cmd"), "trimmed @ formula must be neutralized: {csv}");
     }
 }
