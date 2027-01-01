@@ -186,6 +186,93 @@ pub fn set_page_background(doc: &mut Document, color_hex: &str, opacity: f32, pa
     Ok(target.len())
 }
 
+
+/// Draw a background image (PNG/JPEG bytes) beneath page content using page-private XObject resources.
+pub fn set_page_background_image(doc: &mut Document, image_bytes: &[u8], fit: &str, opacity: f32, pages: Option<&[u32]>) -> Result<usize> {
+    if !matches!(fit, "fit" | "fill" | "stretch") {
+        return Err(PdfError::msg("背景图片填充模式须为 fit（适应）、fill（铺满裁剪）或 stretch（拉伸）"));
+    }
+    let img_stream = lopdf::xobject::image_from(image_bytes.to_vec())
+        .map_err(|e| PdfError::msg(format!("背景图片解码失败（支持 PNG/JPEG）：{e}")))?;
+    let (iw, ih) = match (img_stream.dict.get(b"Width").ok(), img_stream.dict.get(b"Height").ok()) {
+        (Some(Object::Integer(w)), Some(Object::Integer(h))) => (*w as f64, *h as f64),
+        _ => return Err(PdfError::msg("背景图片尺寸信息缺失")),
+    };
+    if iw <= 0.0 || ih <= 0.0 { return Err(PdfError::msg("背景图片尺寸无效")); }
+    let img_id = doc.add_object(Object::Stream(img_stream));
+
+    let alpha = opacity.clamp(0.05, 1.0) as f64;
+    let all_pages = doc.get_pages();
+    let target: Vec<u32> = match pages {
+        Some(list) if !list.is_empty() => {
+            for p in list {
+                if !all_pages.contains_key(p) {
+                    return Err(PdfError::msg(format!("页码超出范围：{p}")));
+                }
+            }
+            list.to_vec()
+        }
+        _ => all_pages.keys().copied().collect(),
+    };
+
+    for p in &target {
+        let page_id = *all_pages.get(p).unwrap();
+        let gs_name = ensure_page_extgstate(doc, page_id, alpha)?;
+        // ensure_page_extgstate just installed a page-private indirect Resources dictionary
+        let res_id = doc.get_object(page_id).ok().and_then(|o| o.as_dict().ok())
+            .and_then(|d| d.get(b"Resources").ok()).and_then(|o| o.as_reference().ok())
+            .ok_or_else(|| PdfError::msg("页面私有资源字典缺失"))?;
+        let mut xobj_dict = match doc.get_object(res_id) {
+            Ok(Object::Dictionary(rd)) => match rd.get(b"XObject") {
+                Ok(xo) => resolve_dict(doc, xo).unwrap_or_default(),
+                Err(_) => Dictionary::new(),
+            },
+            _ => Dictionary::new(),
+        };
+        let mut xi = 1usize;
+        let img_name = loop {
+            let cand = format!("PSBgImg{xi}");
+            if xobj_dict.get(cand.as_bytes()).is_err() { break cand; }
+            xi += 1;
+        };
+        xobj_dict.set(img_name.as_bytes(), Object::Reference(img_id));
+        let xobj_id = doc.add_object(Object::Dictionary(xobj_dict));
+        if let Ok(Object::Dictionary(rd)) = doc.get_object_mut(res_id) {
+            rd.set("XObject", Object::Reference(xobj_id));
+        }
+
+        let mb = inherited_media_box(doc, page_id);
+        let x0 = mb[0].min(mb[2]);
+        let y0 = mb[1].min(mb[3]);
+        let pw = (mb[2] - mb[0]).abs().max(1.0);
+        let ph = (mb[3] - mb[1]).abs().max(1.0);
+        let (dw, dh) = match fit {
+            "stretch" => (pw, ph),
+            "fit" => {
+                let s = (pw / iw).min(ph / ih);
+                (iw * s, ih * s)
+            }
+            _ => { // fill (cover)
+                let s = (pw / iw).max(ph / ih);
+                (iw * s, ih * s)
+            }
+        };
+        let dx = x0 + (pw - dw) / 2.0;
+        let dy = y0 + (ph - dh) / 2.0;
+        let content = format!(
+            "q /{gs_name} gs {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /{img_name} Do Q\n"
+        );
+        let stream_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        let old = doc.get_object(page_id).ok().and_then(|o| o.as_dict().ok()).and_then(|d| d.get(b"Contents").ok().cloned());
+        let mut arr: Vec<Object> = vec![Object::Reference(stream_id)];
+        arr.extend(content_stream_items(doc, old));
+        if let Ok(Object::Dictionary(d)) = doc.get_object_mut(page_id) {
+            d.set("Contents", Object::Array(arr));
+        }
+    }
+    Ok(target.len())
+}
+
 pub fn set_page_labels(doc: &mut Document, style: &str, front_roman_pages: u32, start: i64, prefix: Option<&str>) -> Result<usize> {
     let s_name: &[u8] = match style {
         "decimal" => b"D",
@@ -570,5 +657,28 @@ mod tests {
         let csv = annots_to_csv(&items, None);
         assert!(csv.contains("'=HYPERLINK"), "formula must be neutralized: {csv}");
         assert!(csv.contains("'  @cmd"), "trimmed @ formula must be neutralized: {csv}");
+    }
+
+    #[test]
+    fn background_image_preserves_fonts_adds_xobject_and_fits_rect() {
+        // Build a tiny valid PNG via image crate (32x16 red RGB)
+        let buf_img = image::RgbaImage::from_pixel(32, 16, image::Rgba([200, 40, 40, 255]));
+        let mut png = Vec::new();
+        let enc = image::codecs::png::PngEncoder::new(&mut png);
+        image::ImageEncoder::write_image(enc, &buf_img, 32, 16, image::ExtendedColorType::Rgba8).unwrap();
+
+        let mut doc = make_doc(&["BT /F1 12 Tf 72 700 Td (ImageBgPage) Tj ET"]);
+        assert_eq!(set_page_background_image(&mut doc, &png, "fit", 0.8, Some(&[1])).unwrap(), 1);
+        assert!(set_page_background_image(&mut doc, &png, "bad-mode", 0.8, Some(&[1])).is_err());
+        let pid = doc.get_pages()[&1];
+        let res = resolve_dict(&doc, doc.get_dictionary(pid).unwrap().get(b"Resources").unwrap()).unwrap();
+        let fonts = resolve_dict(&doc, res.get(b"Font").unwrap()).unwrap();
+        assert!(fonts.get(b"F1").is_ok(), "Font F1 must survive image background");
+        let xobj = resolve_dict(&doc, res.get(b"XObject").unwrap()).unwrap();
+        assert!(xobj.len() >= 1, "XObject image added");
+        let first_c = doc.get_dictionary(pid).unwrap().get(b"Contents").unwrap().as_array().unwrap()[0].as_reference().unwrap();
+        let cbytes = doc.get_object(first_c).unwrap().as_stream().unwrap().content.clone();
+        let cs = String::from_utf8_lossy(&cbytes);
+        assert!(cs.contains("Do Q") && cs.contains("cm") && cs.contains(&format!("/PSBgImg")), "content: {cs}");
     }
 }

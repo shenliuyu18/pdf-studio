@@ -442,6 +442,77 @@ pub fn export_pptx(pdf_bytes: &[u8]) -> crate::Result<Vec<u8>> {
     zip_pack(files)
 }
 
+
+/// Export annotation rows to a single-sheet XLSX workbook using inline strings (no formula evaluation in Excel).
+pub fn annots_to_xlsx(items: &[crate::annot_v2::PdfAnnotItem], ids_filter: Option<&[String]>) -> crate::Result<Vec<u8>> {
+    let allowed: Option<std::collections::HashSet<&str>> = ids_filter.map(|v| v.iter().map(|s| s.as_str()).collect());
+    let selected: Vec<&crate::annot_v2::PdfAnnotItem> = items.iter()
+        .filter(|a| a.in_reply_to.is_empty() && match &allowed { None => true, Some(set) => set.contains(a.id.as_str()) })
+        .collect();
+
+    let headers = ["序号", "页码", "类型", "批注内容", "作者标题", "审阅状态", "回复数", "回复摘要", "批注ID"];
+    let widths = [8, 8, 14, 48, 18, 12, 10, 40, 24];
+    let mut cols_xml = String::from("<cols>");
+    for (i, w) in widths.iter().enumerate() {
+        cols_xml.push_str(&format!(r#"<col min="{}" max="{}" width="{}" customWidth="1"/>"#, i + 1, i + 1, w));
+    }
+    cols_xml.push_str("</cols>");
+
+    let inline_cell = |ci: usize, rnum: usize, val: &str, style: &str| -> String {
+        let r = format!("{}{}", col_letter(ci), rnum);
+        format!(r#"<c r="{r}" t="inlineStr"{style}><is><t xml:space="preserve">{}</t></is></c>"#, esc(val))
+    };
+    let num_cell = |ci: usize, rnum: usize, val: i64, style: &str| -> String {
+        let r = format!("{}{}", col_letter(ci), rnum);
+        format!(r#"<c r="{r}"{style}><v>{val}</v></c>"#)
+    };
+
+    let mut rows_xml = String::new();
+    let h_cells: Vec<String> = headers.iter().enumerate().map(|(ci, h)| inline_cell(ci, 1, h, r#" s="1""#)).collect();
+    rows_xml.push_str(&format!(r#"<row r="1">{}</row>"#, h_cells.join("")));
+
+    for (i, item) in selected.iter().enumerate() {
+        let rnum = i + 2;
+        let replies: Vec<String> = items.iter()
+            .filter(|r| r.in_reply_to == item.id)
+            .map(|r| r.contents.replace('\n', " ").trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let cells = [
+            num_cell(0, rnum, (i + 1) as i64, ""),
+            num_cell(1, rnum, item.page as i64, ""),
+            inline_cell(2, rnum, &item.subtype, ""),
+            inline_cell(3, rnum, &item.contents, ""),
+            inline_cell(4, rnum, &item.title, ""),
+            inline_cell(5, rnum, &item.state, ""),
+            num_cell(6, rnum, replies.len() as i64, ""),
+            inline_cell(7, rnum, &replies.join(" | "), ""),
+            inline_cell(8, rnum, &item.id, ""),
+        ];
+        rows_xml.push_str(&format!(r#"<row r="{rnum}">{}</row>"#, cells.join("")));
+    }
+
+    let sheet_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{cols_xml}<sheetData>{rows_xml}</sheetData></worksheet>"#
+    );
+    debug_assert!(xml_ok(&sheet_xml), "annotation sheet XML must be well-formed");
+
+    let workbook_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="批注列表" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+    let wb_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>"#;
+
+    zip_pack(vec![
+        ("[Content_Types].xml".into(), ct.as_bytes().to_vec()),
+        ("_rels/.rels".into(), root_rels.as_bytes().to_vec()),
+        ("xl/workbook.xml".into(), workbook_xml.as_bytes().to_vec()),
+        ("xl/_rels/workbook.xml.rels".into(), wb_rels.as_bytes().to_vec()),
+        ("xl/styles.xml".into(), styles_xml.as_bytes().to_vec()),
+        ("xl/worksheets/sheet1.xml".into(), sheet_xml.into_bytes()),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,5 +595,34 @@ mod tests {
         let s1 = zip_entry_text(&pptx, "ppt/slides/slide1.xml");
         assert!(xml_ok(&s1) && s1.contains("<a:t>") && s1.contains("总则与定义"), "slide1 editable text box");
         let _ = zip_entry_text(&pptx, "ppt/slides/_rels/slide1.xml.rels");
+    }
+
+    #[test]
+    fn annots_xlsx_writes_inline_strings_and_numbers_and_respects_filter() {
+        let items = vec![
+            crate::annot_v2::PdfAnnotItem {
+                id: "x1".into(), page: 2, subtype: "highlight".into(), pdf_subtype: "Highlight".into(),
+                rect: [0.0; 4], color: [1.0, 1.0, 0.0], opacity: 1.0, line_width: 1.0,
+                contents: "=SUM(A1:A2),含\"引号\"\n换行".into(), title: "张三".into(), subject: String::new(),
+                state: "已接受".into(), quads: vec![], quad_raw: vec![], points: vec![], ink_paths: vec![],
+                in_reply_to: String::new(), flags: 0,
+            },
+            crate::annot_v2::PdfAnnotItem {
+                id: "x2".into(), page: 1, subtype: "text".into(), pdf_subtype: "Text".into(),
+                rect: [0.0; 4], color: [0.0; 3], opacity: 1.0, line_width: 1.0,
+                contents: "另一批注".into(), title: "李四".into(), subject: String::new(),
+                state: String::new(), quads: vec![], quad_raw: vec![], points: vec![], ink_paths: vec![],
+                in_reply_to: String::new(), flags: 0,
+            },
+        ];
+        let only1 = annots_to_xlsx(&items, Some(&["x1".to_string()])).unwrap();
+        let s1 = zip_entry_text(&only1, "xl/worksheets/sheet1.xml");
+        assert!(xml_ok(&s1));
+        assert!(s1.contains("x1") && !s1.contains("x2"), "filter must include only x1");
+        assert!(s1.contains("t=\"inlineStr\"") && s1.contains("=SUM(A1:A2)"), "text cells are inlineStr so formula strings stay literal");
+        assert!(s1.contains("张三") && !s1.contains("李四"), "escaped CJK present");
+        assert!(s1.contains("<v>2</v>"), "page number numeric cell present");
+        let all = annots_to_xlsx(&items, None).unwrap();
+        assert!(zip_entry_text(&all, "xl/worksheets/sheet1.xml").contains("x2"));
     }
 }

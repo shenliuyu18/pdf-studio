@@ -195,6 +195,41 @@ export function initProProductivity(ctx) {
     } catch (e) { setStatus("自动生成书签失败: " + e); }
   });
 
+  bind("btn-page-bg-image", async () => {
+    if (!needDoc()) return;
+    const path = await openDialog({ multiple: false, filters: [{ name: "图片文件 (PNG/JPEG)", extensions: ["png", "jpg", "jpeg"] }] });
+    if (!path) return;
+    const v = await openModal({
+      title: "设置页面背景图片",
+      fields: [
+        {
+          key: "fit", label: "底图填充方式", type: "select", value: "fit", span: 2,
+          options: [
+            { value: "fit", label: "适应页面（保持原图比例居中）" },
+            { value: "fill", label: "铺满整页（保持比例，超出部分裁边）" },
+            { value: "stretch", label: "拉伸铺满（铺满整页，不保持比例）" },
+          ],
+        },
+        { key: "opacity", label: "不透明度 (0.05 ~ 1.0)", type: "number", value: 0.25, min: 0.05, max: 1, step: 0.05 },
+        { key: "range", label: "页码范围（留空为全部页）", type: "text", value: "", placeholder: "例如：1-3, 5", span: 2 },
+      ],
+      validate: (vals) => {
+        const r = String(vals.range || "").trim();
+        if (r && !parsePageNums(r, S.numPages)) return `页码范围无效或超出第 1-${S.numPages} 页（示例：1-3, 5）`;
+        return null;
+      },
+      okText: "应用背景图片",
+    });
+    if (!v) return;
+    const pages = parsePageNums(v.range, S.numPages);
+    const opacity = Number.isFinite(v.opacity) ? v.opacity : 0.25;
+    const docId0 = S.docId, epoch0 = S._docViewEpoch;
+    try {
+      const res = await invoke("pdf_page_background_image", { docId: docId0, imagePath: path, fit: v.fit || "fit", opacity, pages });
+      await applyToolResult(res, docId0, epoch0, `已为 ${res.count} 页添加背景图片（可撤销）`);
+    } catch (e) { setStatus("设置背景图片失败: " + e); }
+  });
+
   // ---- Find & Replace ----
   const lastFr = { query: "", replacement: "", matchCase: false };
   let frModal = null;

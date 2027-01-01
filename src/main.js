@@ -26,6 +26,8 @@ import { initActionWizard } from "./modules/actionWizard.js";
 import { initRibbonProExtras } from "./modules/ribbonProExtras.js";
 import { initDocTabs } from "./modules/docTabs.js";
 import { initProProductivity } from "./modules/proProductivity.js";
+import { initReflowView } from "./modules/reflowView.js";
+import { initProLinksInspect } from "./modules/proLinksInspect.js";
 import "./modules/uiMotionPolish.js";
 import "./styles/officePolish.css";
 
@@ -1866,6 +1868,14 @@ if (window.__pdfStudioDebug) {
   window.__pdfStudioDebug.exportAnnotsCsv = (p) => UI.annotReviewActions?.exportCsv(p);
 }
 initProProductivity({ ...proPanelCtx, refreshBookmarks });
+const reflowViewCtl = initReflowView({ S, invoke, setStatus });
+UI.reflowView = reflowViewCtl;
+const linksInspectCtl = initProLinksInspect({ ...proPanelCtx, pickRegion });
+if (window.__pdfStudioDebug) {
+  window.__pdfStudioDebug.exportAnnotsXlsx = (p) => UI.annotReviewActions?.exportXlsx(p);
+  window.__pdfStudioDebug.reflowView = reflowViewCtl;
+  window.__pdfStudioDebug.proLinks = linksInspectCtl;
+}
 $("#btn-clear-annots").onclick = () => {
   if (!S.annots.length) return;
   pushUndo();
@@ -3510,7 +3520,7 @@ function renderDocInfoPanel() {
   const KW = {
     "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
     "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
-    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章", "btn-true-text-edit": "inline edit text 原位 改字 真编辑", "btn-obj-select": "object image shape edit 对象 图片 图形 编辑", "btn-pro-watermark": "watermark advanced 高级 水印 衬底 平铺", "btn-pro-hf": "header footer macro 页眉 页脚 宏", "btn-bates": "bates number 贝茨 编号 法律", "btn-redact-preview": "redact preview 脱敏 预览 标记", "btn-redact-apply": "redact apply sanitize 应用 脱敏 彻底", "btn-form-fill-mode": "form fill interactive 交互 填表 表单 填写", "btn-form-design-mode": "form designer field 表单 设计 字段 创建", "btn-view-hand": "hand pan tool 抓手 平移", "btn-view-spread": "spread facing pages 对开 双页", "btn-view-rot": "rotate view only 旋转 视图", "btn-rulers": "ruler guide 标尺 参考线", "btn-loupe": "loupe magnifier 放大镜 局部", "btn-page-organizer": "page organizer arrange 组织 页面 排列", "btn-merge-multi": "merge multiple files 多文件 合并 书签", "btn-cropbox-pick": "cropbox trim box 裁剪框 框选", "btn-page-size": "resize page size A4 统一 尺寸", "btn-split-spread": "split pages halves 双页 拆分 横向", "btn-pro-measure": "measure length distance 测量 长度 距离", "btn-measure-area": "measure area perimeter 测量 面积 周长", "btn-measure-calib": "scale calibration 比例 校准 测量", "btn-ocr-batch": "ocr batch offline tesseract 全文 识别 离线 文字", "btn-adv-optimize": "optimize compress jpeg dpi 高级 优化 压缩 降采样", "btn-preflight": "preflight pdfa prepress 印前 预检 检查", "btn-pdf-to-docx": "export word docx 导出 word", "btn-pdf-to-xlsx": "export excel xlsx 导出 excel 表格", "btn-pdf-to-pptx": "export ppt powerpoint pptx 导出 演示 幻灯片", "btn-export-page-images": "export pages images png 导出 页图 图片", "btn-images-to-pdf": "images to pdf 图片 合成 pdf", "btn-to-pdf-from-files": "convert to pdf office batch 文件 转换 pdf", "btn-ofd-convert": "ofd gb33190 互转 转换", "btn-html-txt-to-pdf": "html url txt to pdf 网页 文本 转换", "btn-pades-sign": "pades digital signature cert cng 数字签名 证书", "btn-pades-verify": "verify signature pades 验签 验证 签名", "btn-js-console": "javascript quickjs sandbox console 脚本 沙箱 控制台", "btn-js-scripts": "pdf javascript scripts 文档 脚本", "btn-action-wizard": "action wizard batch 动作 向导 批处理",
+    "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章", "btn-true-text-edit": "inline edit text 原位 改字 真编辑", "btn-obj-select": "object image shape edit 对象 图片 图形 编辑", "btn-pro-watermark": "watermark advanced 高级 水印 衬底 平铺", "btn-pro-hf": "header footer macro 页眉 页脚 宏", "btn-bates": "bates number 贝茨 编号 法律", "btn-redact-preview": "redact preview 脱敏 预览 标记", "btn-redact-apply": "redact apply sanitize 应用 脱敏 彻底", "btn-form-fill-mode": "form fill interactive 交互 填表 表单 填写", "btn-form-design-mode": "form designer field 表单 设计 字段 创建", "btn-view-hand": "hand pan tool 抓手 平移", "btn-view-spread": "spread facing pages 对开 双页", "btn-view-rot": "rotate view only 旋转 视图", "btn-rulers": "ruler guide 标尺 参考线", "btn-loupe": "loupe magnifier 放大镜 局部", "btn-page-organizer": "page organizer arrange 组织 页面 排列", "btn-merge-multi": "merge multiple files 多文件 合并 书签", "btn-cropbox-pick": "cropbox trim box 裁剪框 框选", "btn-page-size": "resize page size A4 统一 尺寸", "btn-split-spread": "split pages halves 双页 拆分 横向", "btn-pro-measure": "measure length distance 测量 长度 距离", "btn-measure-area": "measure area perimeter 测量 面积 周长", "btn-measure-calib": "scale calibration 比例 校准 测量", "btn-ocr-batch": "ocr batch offline tesseract 全文 识别 离线 文字", "btn-adv-optimize": "optimize compress jpeg dpi 高级 优化 压缩 降采样", "btn-preflight": "preflight pdfa prepress 印前 预检 检查", "btn-pdf-to-docx": "export word docx 导出 word", "btn-pdf-to-xlsx": "export excel xlsx 导出 excel 表格", "btn-pdf-to-pptx": "export ppt powerpoint pptx 导出 演示 幻灯片", "btn-export-page-images": "export pages images png 导出 页图 图片", "btn-images-to-pdf": "images to pdf 图片 合成 pdf", "btn-to-pdf-from-files": "convert to pdf office batch 文件 转换 pdf", "btn-ofd-convert": "ofd gb33190 互转 转换", "btn-html-txt-to-pdf": "html url txt to pdf 网页 文本 转换", "btn-pades-sign": "pades digital signature cert cng 数字签名 证书", "btn-pades-verify": "verify signature pades 验签 验证 签名", "btn-js-console": "javascript quickjs sandbox console 脚本 沙箱 控制台", "btn-js-scripts": "pdf javascript scripts 文档 脚本", "btn-action-wizard": "action wizard batch 动作 向导 批处理","btn-page-bg-image": "background image 底图 背景图片", "btn-link-add": "link url hyperlink 链接 超链接 添加", "btn-link-list": "manage links 管理链接 链接列表", "btn-reflow-view": "reflow liquid mode 重排 流式阅读", "btn-doc-inspector": "inspect document privacy remove hidden 审查 隐私 清理",
     "btn-ocr": "ocr shibie", "btn-pdfa": "pdfa archive", "btn-pdfa-check": "pdfa check", "btn-optimize": "optimize compress youhua",
     "btn-compare": "compare duibi", "btn-batch": "batch piliang", "btn-sign": "sign qianshu", "btn-verify": "verify yanshu",
     "btn-redact": "redact tuomin", "btn-zoom-in": "zoom in fangda", "btn-zoom-out": "zoom out suoxiao", "btn-fit": "fit width shi kuan",
@@ -4371,6 +4381,7 @@ function renderDocInfoPanel() {
   S.structUndoLen = 0;
   S.structRedoLen = 0;
   S._base64 = null;
+  try { if (UI.reflowView && UI.reflowView.close) UI.reflowView.close(); } catch {}
   const zl = $id("zoom-label"); if (zl) zl.textContent = "100%";
   const zs = $id("zoom-slider"); if (zs) zs.value = 100;
   const viewer = $id("viewer");
