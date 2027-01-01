@@ -38,15 +38,17 @@ fn safe_name(raw: &str) -> String {
     if trimmed.is_empty() { "attachment.bin".into() } else { trimmed.chars().take(120).collect() }
 }
 
-fn collect_name_tree_refs(doc: &Document, node: &Object, out: &mut Vec<(ObjectId, Object)>, visited: &mut HashSet<ObjectId>) {
+fn collect_name_tree_refs(doc: &Document, node: &Object, out: &mut Vec<Object>, visited: &mut HashSet<ObjectId>) {
     let Some(nd) = resolve_dict(doc, node) else { return };
     if let Ok(names_o) = nd.get(b"Names") {
         if let Some(arr) = resolve_obj(doc, names_o).and_then(|o| o.as_array().ok()).cloned() {
             let mut i = 0;
             while i + 1 < arr.len() {
-                if let Ok(oid) = arr[i + 1].as_reference() {
-                    if visited.insert(oid) { out.push((oid, arr[i + 1].clone())); }
+                // Name-tree values may be indirect Filespec refs OR direct inline Filespec dictionaries.
+                if let Ok(r) = arr[i + 1].as_reference() {
+                    if !visited.insert(r) { i += 2; continue; }
                 }
+                out.push(arr[i + 1].clone());
                 i += 2;
             }
         }
@@ -57,23 +59,24 @@ fn collect_name_tree_refs(doc: &Document, node: &Object, out: &mut Vec<(ObjectId
 }
 
 struct EntryRef {
-    filespec_oid: ObjectId,
+    filespec_oid: Option<ObjectId>,
     stream_oid: ObjectId,
     filespec_dict: Dictionary,
     page: u32,
 }
 
-fn entry_from_filespec(doc: &Document, fs_oid: ObjectId, seen_streams: &mut HashSet<ObjectId>, page: u32) -> Option<EntryRef> {
-    let fs = doc.get_object(fs_oid).ok()?.as_dict().ok()?.clone();
+fn filespec_stream_id(doc: &Document, fs: &Dictionary) -> Option<ObjectId> {
     let ef = fs.get(b"EF").ok().and_then(|o| resolve_dict(doc, o)).unwrap_or_default();
-    let mut stream_id = ef.get(b"F").ok().and_then(|o| o.as_reference().ok())
-        .or_else(|| ef.get(b"UF").ok().and_then(|o| o.as_reference().ok()));
-    if stream_id.is_none() {
-        for (_, v) in ef.iter() { if let Some(r) = v.as_reference().ok() { stream_id = Some(r); break; } }
-    }
-    let sid = stream_id?;
+    ef.get(b"F").ok().and_then(|o| o.as_reference().ok())
+        .or_else(|| ef.get(b"UF").ok().and_then(|o| o.as_reference().ok()))
+        .or_else(|| ef.iter().find_map(|(_, v)| v.as_reference().ok()))
+}
+
+fn entry_from_filespec_obj(doc: &Document, fs_obj: &Object, seen_streams: &mut HashSet<ObjectId>, page: u32) -> Option<EntryRef> {
+    let fs = resolve_dict(doc, fs_obj)?;
+    let sid = filespec_stream_id(doc, &fs)?;
     if !seen_streams.insert(sid) { return None; }
-    Some(EntryRef { filespec_oid: fs_oid, stream_oid: sid, filespec_dict: fs, page })
+    Some(EntryRef { filespec_oid: fs_obj.as_reference().ok(), stream_oid: sid, filespec_dict: fs, page })
 }
 
 fn collect_entries(doc: &Document) -> Vec<EntryRef> {
@@ -82,10 +85,10 @@ fn collect_entries(doc: &Document) -> Vec<EntryRef> {
     if let Ok(cat) = doc.catalog() {
         if let Some(names) = cat.get(b"Names").ok().and_then(|o| resolve_dict(doc, o)) {
             if let Ok(ef) = names.get(b"EmbeddedFiles") {
-                let mut pairs: Vec<(ObjectId, Object)> = Vec::new();
-                collect_name_tree_refs(doc, ef, &mut pairs, &mut HashSet::new());
-                for (fs_oid, _) in pairs {
-                    if let Some(entry) = entry_from_filespec(doc, fs_oid, &mut seen_streams, 0) { out.push(entry); }
+                let mut vals: Vec<Object> = Vec::new();
+                collect_name_tree_refs(doc, ef, &mut vals, &mut HashSet::new());
+                for v in vals {
+                    if let Some(entry) = entry_from_filespec_obj(doc, &v, &mut seen_streams, 0) { out.push(entry); }
                 }
             }
         }
@@ -97,8 +100,8 @@ fn collect_entries(doc: &Document) -> Vec<EntryRef> {
                     let Some(aoid) = a.as_reference().ok() else { continue };
                     let Some(ad) = doc.get_object(aoid).ok().and_then(|o| o.as_dict().ok()).cloned() else { continue };
                     if ad.get(b"Subtype").ok().and_then(|o| o.as_name().ok()) != Some(b"FileAttachment".as_slice()) { continue; }
-                    if let Ok(fs_oid) = ad.get(b"FS").and_then(|o| o.as_reference()) {
-                        if let Some(entry) = entry_from_filespec(doc, fs_oid, &mut seen_streams, pnum) { out.push(entry); }
+                    if let Ok(fs_obj) = ad.get(b"FS") {
+                        if let Some(entry) = entry_from_filespec_obj(doc, fs_obj, &mut seen_streams, pnum) { out.push(entry); }
                     }
                 }
             }
@@ -182,7 +185,7 @@ pub fn add_files_multi(doc: &mut Document, files: &[(String, Vec<u8>)]) -> Resul
     Ok(files.len())
 }
 
-fn remove_fs_from_node(doc: &mut Document, node: &Object, target_fs: ObjectId, visited: &mut HashSet<ObjectId>) -> Object {
+fn remove_fs_from_node(doc: &mut Document, node: &Object, target_stream: ObjectId, visited: &mut HashSet<ObjectId>) -> Object {
     let Some(nd) = resolve_dict(doc, node) else { return node.clone() };
     let mut out = nd.clone();
     if let Ok(names_o) = nd.get(b"Names") {
@@ -190,7 +193,8 @@ fn remove_fs_from_node(doc: &mut Document, node: &Object, target_fs: ObjectId, v
             let mut flat = Vec::new();
             let mut i = 0;
             while i + 1 < arr.len() {
-                if arr[i + 1].as_reference().ok() != Some(target_fs) { flat.push(arr[i].clone()); flat.push(arr[i + 1].clone()); }
+                let match_stream = resolve_dict(doc, &arr[i + 1]).and_then(|fs| filespec_stream_id(doc, &fs)) == Some(target_stream);
+                if !match_stream { flat.push(arr[i].clone()); flat.push(arr[i + 1].clone()); }
                 i += 2;
             }
             out.set("Names", Object::Array(flat));
@@ -201,12 +205,12 @@ fn remove_fs_from_node(doc: &mut Document, node: &Object, target_fs: ObjectId, v
         for k in kids {
             if let Ok(kid) = k.as_reference() {
                 if visited.insert(kid) {
-                    let nk = remove_fs_from_node(doc, &k, target_fs, visited);
+                    let nk = remove_fs_from_node(doc, &k, target_stream, visited);
                     doc.objects.insert(kid, nk);
                     new_kids.push(k);
                 } else { new_kids.push(k); }
             } else {
-                new_kids.push(remove_fs_from_node(doc, &k, target_fs, visited));
+                new_kids.push(remove_fs_from_node(doc, &k, target_stream, visited));
             }
         }
         out.set("Kids", Object::Array(new_kids));
@@ -226,10 +230,10 @@ pub fn delete_attachment(doc: &mut Document, index: usize) -> Result<(), String>
             if let Some(mut nd) = resolve_dict(doc, names_o) {
                 if let Ok(ef_o) = nd.get(b"EmbeddedFiles") {
                     if let Ok(eid) = ef_o.as_reference() {
-                        let cleaned = remove_fs_from_node(doc, &Object::Reference(eid), target_fs, &mut HashSet::new());
+                        let cleaned = remove_fs_from_node(doc, &Object::Reference(eid), stream_oid, &mut HashSet::new());
                         doc.objects.insert(eid, cleaned);
                     } else {
-                        let cleaned = remove_fs_from_node(doc, ef_o, target_fs, &mut HashSet::new());
+                        let cleaned = remove_fs_from_node(doc, ef_o, stream_oid, &mut HashSet::new());
                         nd.set("EmbeddedFiles", cleaned);
                         if let Some(nid) = root_names_ref { doc.objects.insert(nid, Object::Dictionary(nd.clone())); }
                         doc.catalog_mut().map_err(|e| e.to_string())?.set("Names", Object::Dictionary(nd));
@@ -250,7 +254,11 @@ pub fn delete_attachment(doc: &mut Document, index: usize) -> Result<(), String>
                     let mut drop_it = false;
                     if let Ok(aid) = a.as_reference() {
                         if let Some(ad) = resolve_dict(doc, &a) {
-                            if ad.get(b"FS").ok().and_then(|o| o.as_reference().ok()) == Some(target_fs) {
+                            let fs_match = ad.get(b"FS").ok().map(|fso| {
+                                fso.as_reference().ok().is_some() && fso.as_reference().ok() == target_fs
+                                    || resolve_dict(doc, fso).and_then(|fsd| filespec_stream_id(doc, &fsd)) == Some(stream_oid)
+                            }).unwrap_or(false);
+                            if fs_match {
                                 drop_it = true;
                                 annots_to_del.push(aid);
                             }
@@ -268,8 +276,8 @@ pub fn delete_attachment(doc: &mut Document, index: usize) -> Result<(), String>
         }
     }
     for aid in annots_to_del { doc.delete_object(aid); }
+    if let Some(tfs) = target_fs { doc.delete_object(tfs); }
     doc.delete_object(stream_oid);
-    doc.delete_object(target_fs);
     doc.prune_objects();
     Ok(())
 }
@@ -318,4 +326,28 @@ mod tests {
         let (n0, b0) = extract_attachment(&d3, 0).unwrap();
         assert!(!n0.is_empty() && !b0.is_empty());
     }
+
+    #[test]
+    fn inline_filespec_value_in_names_tree_is_listed_extracted_and_deleted() {
+        let mut doc = blank_doc();
+        let st = doc.add_object(Object::Stream(Stream::new(dictionary! {}, b"inline payload bytes".to_vec())));
+        let fs_inline = dictionary! {
+            "Type" => "Filespec", "F" => make_pdf_string("inline.txt"), "UF" => make_pdf_string("inline.txt"),
+            "EF" => dictionary! { "F" => Object::Reference(st) },
+        };
+        // EmbeddedFiles direct dict with direct inline Filespec value in /Names array
+        let catalog_id = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        doc.get_object_mut(catalog_id).unwrap().as_dict_mut().unwrap().set("Names", dictionary! {
+            "EmbeddedFiles" => dictionary! { "Names" => vec![Object::String(b"inline.txt".to_vec(), lopdf::StringFormat::Literal), fs_inline.into()] }
+        });
+        let list = list_attachments(&doc);
+        assert_eq!(list.len(), 1, "inline Filespec dict must be listed: {list:?}");
+        assert_eq!(list[0].name, "inline.txt");
+        let (nm, data) = extract_attachment(&doc, 0).unwrap();
+        assert_eq!(nm, "inline.txt");
+        assert_eq!(data, b"inline payload bytes");
+        delete_attachment(&mut doc, 0).unwrap();
+        assert_eq!(list_attachments(&doc).len(), 0, "inline Filespec removed from tree");
+    }
+
 }
