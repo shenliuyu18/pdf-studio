@@ -43,7 +43,7 @@ pub fn export_html(doc: &Document, title: &str) -> String {
     }
     if body.is_empty() { body.push_str("<p class=\"para\">（未提取到文字内容）</p>\n"); }
     format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><title>{}</title><style>body{{font-family:'Microsoft YaHei',Arial,sans-serif;max-width:780px;margin:32px auto;line-height:1.8;color:#1a1a1a}}.lv1{{font-size:24pt;border-bottom:1px solid #ddd;padding-bottom:4pt}}.lv2{{font-size:18pt}}.lv3{{font-size:14pt}}.para{{margin:0 0 9pt;text-align:justify}}.page-mark{{font-size:10pt;color:#777;text-align:center;margin:14pt 0}}</style></head><body>\n<h1 class=\"doc-title\">{}</h1>\n{}</body></html>",
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><title>{}</title><style>body{{font-family:'Microsoft YaHei',Arial,sans-serif;max-width:780px;margin:32px auto;line-height:1.8;color:#1a1a1a}}.lv1{{font-size:24pt;border-bottom:1px solid #ddd;padding-bottom:4pt}}.lv2{{font-size:18pt}}.lv3{{font-size:14pt}}.para{{margin:0 0 9pt;text-align:justify}}.page-mark{{font-size:10pt;color:#777;text-align:center;margin:14pt 0}}</style></head><body>\n<h1 class=\"doc-title\">{}</h1>\n{}</body></html>",
         esc_xml(title), esc_xml(title), body
     )
 }
@@ -224,6 +224,7 @@ mod tests {
         let doc = sample_doc();
         let html = export_html(&doc, "测试 <文档> & A");
         assert!(xml_well_formed(&html), "HTML must be XHTML well-formed");
+        assert!(html.starts_with("<!DOCTYPE html>"), "HTML must use HTML5 doctype so Word/browsers parse in HTML mode");
         assert!(html.contains("Title One") && !html.contains("<文档>"), "escapes title");
 
         let rtf = export_rtf(&doc, "中文标题");
