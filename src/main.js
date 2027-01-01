@@ -33,6 +33,7 @@ import { initM13Tools } from "./modules/m13Tools.js";
 import { initCustomShortcuts } from "./modules/customShortcuts.js";
 import { initLinearizeWeb } from "./modules/linearizeWeb.js";
 import { initLatexStudio } from "./modules/latexStudio.js";
+import { initSmoothZoom } from "./modules/smoothZoom.js";
 import "./modules/uiMotionPolish.js";
 import "./styles/officePolish.css";
 
@@ -556,142 +557,30 @@ async function applyLoadedPdf(pdf, { reset = false, epoch = null } = {}) {
   try { if (UI.refreshPdfAnnots) UI.refreshPdfAnnots(); refreshBookmarks(); } catch {}
 }
 
-async function renderPagePixels(o) {
-  if (o.rendered) return;
-  o.rendered = true;
-  if (S.nativeRender && S.pdfiumReady && S.docId) {
-    try {
-      const b64 = await invoke("render_page_png", { docId: S.docId, pageIndex: o.pageNumber - 1, targetWidth: o.canvas.width, targetHeight: o.canvas.height });
-      const img = new Image();
-      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = "data:image/png;base64," + b64; });
-      o.ctx.drawImage(img, 0, 0, o.viewport.width, o.viewport.height);
-      return;
-    } catch (e) { /* fall through to pdf.js */ }
-  }
-  await o.page.render({ canvasContext: o.ctx, viewport: o.viewport }).promise;
-}
-
-async function renderPagesBatch(list) {
-  const todo = list.filter((o) => o && !o.rendered);
-  if (!todo.length) return;
-  todo.forEach((o) => (o.rendered = true));
-  if (S.nativeRender && S.pdfiumReady && S.docId) {
-    try {
-      const jobs = todo.map((o) => [o.pageNumber - 1, o.canvas.width, o.canvas.height]);
-      const imgs = await invoke("render_pages_png", { docId: S.docId, jobs });
-      await Promise.all(
-        todo.map(async (o, i) => {
-          const b64 = imgs[i];
-          if (!b64) { await o.page.render({ canvasContext: o.ctx, viewport: o.viewport }).promise; return; }
-          const img = new Image();
-          await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = "data:image/png;base64," + b64; });
-          o.ctx.drawImage(img, 0, 0, o.viewport.width, o.viewport.height);
-        })
-      );
-      return;
-    } catch (e) { /* fall through */ }
-  }
-  for (const o of todo) {
-    await o.page.render({ canvasContext: o.ctx, viewport: o.viewport }).promise;
-  }
-}
+const smoothZoomApi = initSmoothZoom({
+  S,
+  invoke,
+  setupAnnotCanvas,
+  redrawAnnots,
+  updatePageLabel,
+  applyToolCursor,
+  applyViewRotation: () => { try { UI.applyViewRotation?.(); } catch {} },
+  cancelAnnotationDrag: () => {
+    drag = null;
+    inProgress = null;
+    redrawAll();
+  },
+  onFullRenderDone: () => {
+    try { if (UI._proJsCheckScripts) setTimeout(() => UI._proJsCheckScripts(), 200); } catch {}
+  },
+});
 
 function prewarmAround(cur) {
-  if (!(S.numPages > 30)) return;
-  const list = [];
-  for (let p = Math.max(1, cur - 1); p <= Math.min(S.numPages, cur + 2); p++) {
-    const o = S.pageObjs[p - 1];
-    if (o && !o.rendered) list.push(o);
-  }
-  if (list.length) renderPagesBatch(list);
+  smoothZoomApi.prewarmAround(cur);
 }
 
 async function renderAll() {
-  const viewer = $("#viewer");
-  viewer.innerHTML = "";
-  S.pageObjs = [];
-  const dpr = window.devicePixelRatio || 1;
-  const metas = [];
-
-  // pass 1: build page skeleton
-  for (let p = 1; p <= S.numPages; p++) {
-    const page = await S.pdf.getPage(p);
-    const viewport = page.getViewport({ scale: S.viewScale });
-    const wrapper = document.createElement("div");
-    wrapper.className = "page-wrapper";
-    wrapper.dataset.page = p;
-    const canvas = document.createElement("canvas");
-    canvas.className = "page-canvas";
-    canvas.width = Math.floor(viewport.width * dpr);
-    canvas.height = Math.floor(viewport.height * dpr);
-    canvas.style.width = viewport.width + "px";
-    canvas.style.height = viewport.height + "px";
-    const ctx = canvas.getContext("2d");
-    ctx.scale(dpr, dpr);
-    const annotCanvas = document.createElement("canvas");
-    annotCanvas.className = "annot-canvas";
-    annotCanvas.width = Math.floor(viewport.width * dpr);
-    annotCanvas.height = Math.floor(viewport.height * dpr);
-    annotCanvas.style.width = viewport.width + "px";
-    annotCanvas.style.height = viewport.height + "px";
-    wrapper.appendChild(canvas);
-    wrapper.appendChild(annotCanvas);
-    viewer.appendChild(wrapper);
-    const obj = { pageNumber: p, wrapper, canvas, annotCanvas, viewport, page, dpr, ctx };
-    S.pageObjs.push(obj);
-    metas.push(obj);
-  }
-
-  // pass 2: render pixels (lazy for large docs; batch for small)
-  const LAZY = S.numPages > 30;
-  if (LAZY) {
-    if (S._pageObs) { try { S._pageObs.disconnect(); } catch (e) {} }
-    S._pageObs = new IntersectionObserver(
-      (entries) => {
-        const list = [];
-        for (const en of entries) {
-          if (en.isIntersecting) {
-            const o = metas[Number(en.target.dataset._i)];
-            if (o && !o.rendered) list.push(o);
-            S._pageObs.unobserve(en.target);
-          }
-        }
-        if (list.length) renderPagesBatch(list);
-      },
-      { root: $("#viewer-wrap"), rootMargin: "800px" }
-    );
-    metas.forEach((o, i) => { o.rendered = false; o.wrapper.dataset._i = String(i); S._pageObs.observe(o.wrapper); });
-    renderPagesBatch(metas.slice(0, Math.min(3, metas.length)));
-  } else if (S.nativeRender && S.pdfiumReady && S.docId) {
-    try {
-      const jobs = metas.map((o) => [o.pageNumber - 1, Math.floor(o.viewport.width * dpr), Math.floor(o.viewport.height * dpr)]);
-      const imgs = await invoke("render_pages_png", { docId: S.docId, jobs });
-      await Promise.all(
-        metas.map(async (o, i) => {
-          const b64 = imgs[i];
-          if (!b64) { await o.page.render({ canvasContext: o.ctx, viewport: o.viewport }).promise; return; }
-          const img = new Image();
-          await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = "data:image/png;base64," + b64; });
-          o.ctx.drawImage(img, 0, 0, o.viewport.width, o.viewport.height);
-        })
-      );
-      metas.forEach((o) => (o.rendered = true));
-    } catch (e) {
-      for (const o of metas) { await o.page.render({ canvasContext: o.ctx, viewport: o.viewport }).promise; o.rendered = true; }
-    }
-  } else {
-    for (const o of metas) { await o.page.render({ canvasContext: o.ctx, viewport: o.viewport }).promise; o.rendered = true; }
-  }
-
-  // pass 3: annotation layers
-  for (const o of metas) {
-    setupAnnotCanvas(o);
-    redrawAnnots(o);
-  }
-  applyToolCursor();
-  updatePageLabel();
-  $("#viewer-wrap").scrollTop = 0;
-  try { if (UI._proJsCheckScripts) setTimeout(() => UI._proJsCheckScripts(), 200); } catch {}
+  return smoothZoomApi.renderAll({ resetScroll: true });
 }
 
 async function renderThumbs() {
@@ -736,9 +625,14 @@ async function renderThumbs() {
 function scrollToPage(p) {
   const obj = S.pageObjs[p - 1];
   if (!obj) return;
-  obj.wrapper.scrollIntoView({ block: "start", behavior: motionReduced() ? "auto" : "smooth" });
   S.currentPage = p;
   updatePageLabel();
+  if (S.viewMode === "single") {
+    obj.wrapper.scrollIntoView({ block: "start", behavior: "auto" });
+  } else {
+    obj.wrapper.scrollIntoView({ block: "start", behavior: motionReduced() ? "auto" : "smooth" });
+  }
+  smoothZoomApi.prewarmAround(p);
 }
 
 function updatePageLabel() {
@@ -858,6 +752,7 @@ function setupAnnotCanvas(obj) {
 
 function onPointerDown(e, obj) {
   if (S.tool === "none") return;
+  if (e.pointerType === "touch" && smoothZoomApi.isTouchDrawSuppressed()) return;
   e.preventDefault();
   try {
     obj.annotCanvas.setPointerCapture(e.pointerId);
@@ -1784,15 +1679,8 @@ function jumpToMatch(i) {
 }
 
 // ------------------------------------------------------------------ zoom
-async function setScale(newScale) {
-  S.viewScale = Math.max(0.2, Math.min(6, newScale));
-  $("#zoom-label").textContent = Math.round(S.viewScale * 100) + "%";
-  const zslider = document.getElementById("zoom-slider");
-  if (zslider) zslider.value = Math.round(S.viewScale * 100);
-  if (S.pdf) {
-    await renderAll();
-    redrawAll();
-  }
+async function setScale(newScale, opts = {}) {
+  return smoothZoomApi.setScale(newScale, opts);
 }
 async function fitWidth() {
   if (!S.pdf) return;
@@ -1901,6 +1789,12 @@ const docTabsCtl = initDocTabs({
   resetWorkspaceToEmpty: () => { if (UI.resetWorkspaceToEmpty) UI.resetWorkspaceToEmpty(); },
 });
 if (window.__pdfStudioDebug) {
+  window.__pdfStudioDebug.zoom = {
+    getInfo: () => smoothZoomApi.getDebugInfo(),
+    setScale: (s, focal) => smoothZoomApi.setScale(s, focal ? { focal } : {}),
+    invalidate: () => smoothZoomApi.invalidate(),
+    math: smoothZoomApi.math,
+  };
   window.__pdfStudioDebug.docTabs = docTabsCtl;
   window.__pdfStudioDebug.exportAnnotsCsv = (p) => UI.annotReviewActions?.exportCsv(p);
 }
@@ -2936,7 +2830,7 @@ document.getElementById("btn-native").onclick = () => {
   S.nativeRender = !S.nativeRender;
   document.getElementById("btn-native").classList.toggle("active", S.nativeRender);
   setStatus(S.nativeRender ? "已切换到 PDFium 原生渲染" : "已切换到 pdf.js 渲染");
-  if (S.pdf) setScale(S.viewScale);
+  if (S.pdf) smoothZoomApi.renderAll({ resetScroll: false }).catch(() => {});
 };
 
 /* ---- PDFium copy current page text ---- */
@@ -3002,17 +2896,7 @@ document.getElementById("btn-copytext").onclick = async () => {
 (function fxInteract() {
   const wrap = document.getElementById("viewer-wrap");
 
-  // Ctrl + wheel zoom
-  wrap.addEventListener(
-    "wheel",
-    (e) => {
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      const f = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-      setScale(S.viewScale * f);
-    },
-    { passive: false }
-  );
+  // Ctrl + wheel and trackpad pinch zoom are handled by smoothZoom.
 
   // Pan: hold Space or middle-drag
   let pan = null;
@@ -4454,6 +4338,8 @@ function renderDocInfoPanel() {
   try { if (UI.tts && UI.tts.stop) UI.tts.stop(); } catch {}
   const zl = $id("zoom-label"); if (zl) zl.textContent = "100%";
   const zs = $id("zoom-slider"); if (zs) zs.value = 100;
+  smoothZoomApi.invalidate();
+  S.pageObjs = [];
   const viewer = $id("viewer");
   viewer.innerHTML = emptyHintHtml;
   const eb = $id("btn-empty-open");

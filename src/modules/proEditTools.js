@@ -363,9 +363,19 @@ export function initProEditTools(ctx) {
         el.style.top = `${Number(el.dataset.origTop) + dy}px`;
       }
     };
-    const onUp = async (ev) => {
+    const cleanupDrag = () => {
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+    };
+    const onCancel = () => {
+      cleanupDrag();
+      el.classList.remove("dragging");
+      if (el.dataset.origLeft !== undefined) el.style.left = `${el.dataset.origLeft}px`;
+      if (el.dataset.origTop !== undefined) el.style.top = `${el.dataset.origTop}px`;
+    };
+    const onUp = async (ev) => {
+      cleanupDrag();
       if (!moved) return;
       // Affine delta via convertToPdfPoint: origin offset cancels out, no dependence on wrapper DOM rect.
       const [bx, by] = o.viewport.convertToPdfPoint(0, 0);
@@ -376,6 +386,7 @@ export function initProEditTools(ctx) {
     };
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onCancel, true);
   }
 
   window.addEventListener("keydown", (e) => {
