@@ -331,6 +331,9 @@ pub fn sanitize_structure(doc: &mut Document, opts: &SanitizeOptions) {
             if let Ok(d) = doc.get_object_mut(rid).and_then(|o| o.as_dict_mut()) { d.remove(b"AF"); }
             if let Some(nid) = doc.get_object(rid).ok().and_then(|o| o.as_dict().ok()).and_then(|d| d.get(b"Names").ok().and_then(|o| o.as_reference().ok())) {
                 if let Ok(Object::Dictionary(nd)) = doc.get_object_mut(nid) { nd.remove(b"EmbeddedFiles"); }
+            } else if let Some(mut nd2) = doc.get_object(rid).ok().and_then(|o| o.as_dict().ok()).and_then(|d| d.get(b"Names").ok().and_then(|o| o.as_dict().ok()).cloned()) {
+                nd2.remove(b"EmbeddedFiles");
+                if let Ok(d) = doc.get_object_mut(rid).and_then(|o| o.as_dict_mut()) { d.set("Names", Object::Dictionary(nd2)); }
             }
         }
     }
@@ -416,4 +419,25 @@ mod tests {
         let dl = Document::load_mem(&bytes).unwrap();
         assert_eq!(dl.get_pages().len(), 2, "pages untouched");
     }
+
+    #[test]
+    fn sanitize_removes_inline_names_embedded_files_and_js_and_af() {
+        let mut doc = blank_doc(1);
+        let cat_id = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        let st = doc.add_object(Stream::new(dictionary! {}, b"payload".to_vec()));
+        doc.get_object_mut(cat_id).unwrap().as_dict_mut().unwrap().set("Names", dictionary! {
+            "EmbeddedFiles" => dictionary! { "Names" => vec![Object::string_literal("a.txt"), dictionary! { "EF" => dictionary! { "F" => Object::Reference(st) } }.into()] },
+            "JavaScript" => dictionary! { "Names" => vec![Object::string_literal("js1"), Object::Dictionary(dictionary! {"S"=>"JavaScript"})] },
+        });
+        doc.get_object_mut(cat_id).unwrap().as_dict_mut().unwrap().set("AF", vec![Object::from(0)]);
+        doc.get_object_mut(cat_id).unwrap().as_dict_mut().unwrap().set("OpenAction", Object::from(1));
+        sanitize_structure(&mut doc, &SanitizeOptions { clear_metadata: false, remove_outline: false, remove_javascript: true, remove_attachments: true });
+        let cat = doc.catalog().unwrap();
+        assert!(cat.get(b"AF").is_err(), "AF removed");
+        assert!(cat.get(b"OpenAction").is_err(), "OpenAction removed");
+        let names = cat.get(b"Names").unwrap().as_dict().unwrap();
+        assert!(names.get(b"EmbeddedFiles").is_err(), "inline EmbeddedFiles removed");
+        assert!(names.get(b"JavaScript").is_err(), "inline JavaScript removed");
+    }
+
 }
