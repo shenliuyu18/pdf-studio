@@ -9,6 +9,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cli_batch;
+mod hotfolder;
 mod doc_state;
 mod pdfium_engine;
 mod compare_vis;
@@ -1205,6 +1207,81 @@ fn pdf_reflow_blocks(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core
     Ok(pdf_core::pro_align::build_reflow_blocks(&doc))
 }
 
+
+#[tauri::command]
+fn pdf_detect_form_fields(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::form_auto::FormCandidate>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::form_auto::detect_text_field_candidates(&doc))
+}
+
+#[tauri::command]
+fn pdf_create_detected_form_fields(state: State<AppState>, doc_id: u64, items: Vec<pdf_core::form_auto::FormCandidate>) -> Result<Base64CountResult, String> {
+    if items.is_empty() { return Err("未选择要创建的候选表单域".into()); }
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let count = pdf_core::form_auto::create_form_candidates(&mut doc, &items).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(Base64CountResult { base64: b64, count })
+}
+
+#[tauri::command]
+fn pdf_export_extra_format(state: State<AppState>, doc_id: u64, format: String, save_path: String, page: Option<u32>) -> Result<u64, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let title = std::path::Path::new(&save_path).file_stem().and_then(|s| s.to_str()).unwrap_or("document");
+    let bytes: Vec<u8> = match format.as_str() {
+        "html" => pdf_core::export_extra::export_html(&doc, title).into_bytes(),
+        "rtf" => pdf_core::export_extra::export_rtf(&doc, title).into_bytes(),
+        "epub" => pdf_core::export_extra::export_epub(&doc, title).map_err(estr)?,
+        "svg" => {
+            let p = page.unwrap_or(1);
+            if p < 1 || p > doc.get_pages().len() as u32 { return Err(format!("SVG 页码 {p} 超出范围 1-{}", doc.get_pages().len())); }
+            pdf_core::export_extra::export_svg_page(&doc, p).map_err(estr)?.into_bytes()
+        }
+        other => return Err(format!("不支持的导出格式「{other}」")),
+    };
+    if let Some(parent) = std::path::Path::new(&save_path).parent() {
+        if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(estr)?; }
+    }
+    let len = bytes.len() as u64;
+    std::fs::write(&save_path, bytes).map_err(estr)?;
+    Ok(len)
+}
+
+#[tauri::command]
+fn pdf_create_doc_from_image(state: State<AppState>, image_base64: String, filename: String) -> Result<OpenResult, String> {
+    let raw_str = if image_base64.starts_with("data:") {
+        image_base64.split_once(',').map(|(_, s)| s).unwrap_or(image_base64.as_str())
+    } else { image_base64.as_str() };
+    let img_bytes = B64.decode(raw_str.as_bytes()).map_err(|e| format!("图片 Base64 解码失败: {e}"))?;
+    if img_bytes.is_empty() || img_bytes.len() > 50 * 1024 * 1024 { return Err("图片数据为空或超过 50MB".into()); }
+    let name = if filename.trim().is_empty() { "clipboard.png".to_string() } else { filename };
+    let pdf_bytes = pdf_core::convert_v2::images_to_pdf(&[(name, img_bytes)], false).map_err(estr)?;
+    let id = state.counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let doc = pdf_core::load(&pdf_bytes).map_err(estr)?;
+    let info = pdf_core::info(&doc);
+    let entry = doc_state::DocEntry::new(pdf_bytes.clone(), false);
+    state.docs.lock().unwrap().insert(id, entry);
+    Ok(OpenResult { doc_id: id, info, base64: encode(&pdf_bytes), source_encrypted: false, unlocked: true })
+}
+
+#[tauri::command]
+fn hotfolder_start(dir: String, action: String, interval_ms: Option<u64>) -> Result<hotfolder::HotFolderStatus, String> {
+    hotfolder::start_hotfolder(dir, action, interval_ms)
+}
+
+#[tauri::command]
+fn hotfolder_stop() -> Result<hotfolder::HotFolderStatus, String> {
+    hotfolder::stop_hotfolder()
+}
+
+#[tauri::command]
+fn hotfolder_status() -> Result<hotfolder::HotFolderStatus, String> {
+    Ok(hotfolder::hotfolder_status())
+}
+
 #[tauri::command]
 fn pdf_find_replace_preview(state: State<AppState>, doc_id: u64, query: String, replacement: String, match_case: bool) -> Result<FindReplacePreview, String> {
     if query.is_empty() { return Err("查找内容不能为空".into()); }
@@ -2398,6 +2475,7 @@ fn pdf_replace_pages_from_file(
 }
 
 fn main() {
+    cli_batch::exit_if_cli();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if let Some(win) = app.get_webview_window("main") {
@@ -2589,6 +2667,13 @@ fn main() {
             pdf_apply_inspect_clean,
             pdf_annot_export_xlsx,
             pdf_reflow_blocks,
+            pdf_detect_form_fields,
+            pdf_create_detected_form_fields,
+            pdf_export_extra_format,
+            pdf_create_doc_from_image,
+            hotfolder_start,
+            hotfolder_stop,
+            hotfolder_status,
             pdf_assoc::pdf_register_open_with,
             pdf_assoc::pdf_unregister_open_with,
             pdf_assoc::pdf_open_with_status,

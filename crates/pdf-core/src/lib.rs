@@ -33,6 +33,8 @@ pub mod preflight;
 pub mod opt_v2;
 pub mod ofd;
 pub mod openxml;
+pub mod form_auto;
+pub mod export_extra;
 pub mod pro_align;
 pub mod convert_v2;
 pub mod pades;

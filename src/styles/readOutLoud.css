@@ -1,0 +1,20 @@
+#tts-bar {
+  position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 320;
+  display: flex; align-items: center; gap: 7px; max-width: min(1100px, 92vw);
+  padding: 7px 12px; border-radius: 8px; font-size: 12px;
+  background: var(--surface, #ffffff); color: var(--text, #222);
+  border: 1px solid var(--border-strong, rgba(0,0,0,.18));
+  box-shadow: 0 6px 24px rgba(0,0,0,.18);
+}
+#tts-bar.hidden { display: none !important; }
+.tts-dot { width: 8px; height: 8px; border-radius: 50%; background: #999; flex: 0 0 8px; }
+#tts-bar.is-speaking .tts-dot { background: var(--accent, #7353c6); }
+.tts-state-text { flex: 0 0 auto; font-weight: 600; color: var(--accent-text, #7353c6); white-space: nowrap; }
+.tts-now { flex: 0 1 360px; min-width: 80px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text, #333); font-size: 12px; }
+#tts-bar select { height: 26px; max-width: 210px; font-size: 11.5px; border: 1px solid var(--border-strong, rgba(0,0,0,.2)); border-radius: 4px; background: var(--surface, #fff); color: var(--text, #222); padding: 0 4px; }
+.tts-rate { max-width: 64px; }
+.tts-next-label { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--text-2, #555); white-space: nowrap; cursor: pointer; }
+.tts-btn { height: 26px; padding: 0 9px; font-size: 12px; border: 1px solid var(--border-strong, rgba(0,0,0,.2)); border-radius: 4px; background: var(--surface, #fff); color: var(--text, #222); cursor: pointer; white-space: nowrap; }
+.tts-btn:hover:not(:disabled) { background: var(--accent-tint, #f1edfb); color: var(--accent-text, #7353c6); }
+.tts-btn:disabled { opacity: 0.5; cursor: default; }
+.tts-stop-btn { color: #b3261e; }
