@@ -167,6 +167,7 @@
 - 清理 Rust 编译警告（冗余 `mut` 与引用上的无效 `.clone()`），恢复零警告构建
 - 缓存 LRU 清理边界更稳健
 - 修复图片印章默认居中与可见签名中 `await S.pdf.getPage(n).getViewport(...)` 因运算优先级在 Promise 上调用 `getViewport` 导致静默失败的问题，改为先 `await getPage` 再取 `getViewport`
+- 修复安装版触控板双指捏合缩放完全无响应的问题（wry 默认将 WebView2 IsPinchZoomEnabled 随 zoomHotkeysEnabled=false 关闭导致原生捏合手势在合成器层被吞）；现于窗口初始化阶段单独开启 WebView2 IsPinchZoomEnabled（保持浏览器原生缩放控制关闭），并针对触控板捏合合成器转换出的非整数像素 ctrl+wheel 增量采用精确 1:1 指数映射，同时保持鼠标滚轮刻度曲线不变。
 ## [0.1.0] - 2026-12-29
 
 ### Added

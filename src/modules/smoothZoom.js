@@ -25,8 +25,14 @@ export function normalizeWheelDelta(deltaY, deltaMode, viewportHeight = 800) {
   return Math.max(-120, Math.min(120, dy));
 }
 
-export function wheelZoomFactor(dyPx) {
-  return Math.exp(-(Number(dyPx) || 0) * 0.0018);
+export function isFineWheelDelta(deltaY, deltaMode = 0) {
+  if (deltaMode !== 0) return false;
+  const dy = Number(deltaY) || 0;
+  return dy !== 0 && !Number.isInteger(dy);
+}
+
+export function wheelZoomFactor(dyPx, fine = false) {
+  return Math.exp(-(Number(dyPx) || 0) * (fine ? 0.01 : 0.0018));
 }
 
 export function touchMidAndDist(t0, t1) {
@@ -785,15 +791,20 @@ export function initSmoothZoom(deps) {
     flushWaiters();
   }
 
+  let fineWheelUntil = 0;
   const wEl = wrap();
   if (wEl) {
     wEl.addEventListener("wheel", (e) => {
       if (!e.ctrlKey && !e.metaKey) return;
       if (!S.pdf || !S.numPages) return;
       e.preventDefault();
+      const now = performance.now();
+      const fine = e.deltaMode === 0 && (isFineWheelDelta(e.deltaY, e.deltaMode) || (fineWheelUntil > now && Math.abs(e.deltaY || 0) < 40));
+      if (fine) fineWheelUntil = now + 200;
+      else fineWheelUntil = 0;
       const dy = normalizeWheelDelta(e.deltaY, e.deltaMode, wEl.clientHeight);
       if (!dy) return;
-      requestScale(S.viewScale * wheelZoomFactor(dy), { focal: { x: e.clientX, y: e.clientY }, delay: IDLE_COMMIT_MS });
+      requestScale(S.viewScale * wheelZoomFactor(dy, fine), { focal: { x: e.clientX, y: e.clientY }, delay: IDLE_COMMIT_MS });
     }, { passive: false });
 
     wEl.addEventListener("touchstart", (e) => {
@@ -919,6 +930,6 @@ export function initSmoothZoom(deps) {
       renderedCount: (S.pageObjs || []).filter((o) => o.rendered).length,
       commitRunning,
     }),
-    math: { clampScale, normalizeWheelDelta, wheelZoomFactor, touchMidAndDist, effectivePixelRatio },
+    math: { clampScale, normalizeWheelDelta, isFineWheelDelta, wheelZoomFactor, touchMidAndDist, effectivePixelRatio },
   };
 }
