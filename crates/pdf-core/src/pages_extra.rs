@@ -47,7 +47,7 @@ fn parse_hex_rgb(hex: &str) -> Result<(f64, f64, f64)> {
     Ok((r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0))
 }
 
-fn inherited_media_box(doc: &Document, page_id: ObjectId) -> [f64; 4] {
+pub(crate) fn inherited_media_box(doc: &Document, page_id: ObjectId) -> [f64; 4] {
     let mut cur = page_id;
     for _ in 0..32 {
         if let Ok(Object::Dictionary(d)) = doc.get_object(cur) {

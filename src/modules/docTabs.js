@@ -329,7 +329,7 @@ export function initDocTabs(ctx) {
     const modalOpen = ["text-modal", "confirm-modal"].some((id) => {
       const el = document.getElementById(id);
       return el && !el.classList.contains("hidden");
-    }) || !!document.getElementById("fr-preview-modal")
+    }) || !!document.getElementById("fr-preview-modal") || !!document.getElementById("fd-detect-modal") || !!document.getElementById("hotfolder-modal") || !!document.getElementById("link-manager-modal")
       || document.getElementById("backstage")?.classList.contains("open")
       || !!document.querySelector(".pcm-modal:not(.hidden), .awm-modal:not(.hidden), .ocrm-modal:not(.hidden), .psm-modal:not(.hidden), #page-organizer-modal:not(.hidden)");
     if (modalOpen) return;
@@ -348,11 +348,11 @@ export function initDocTabs(ctx) {
     onDocumentOpened(_path, res) {
       const k = String(res.doc_id);
       if (!sessions.has(k)) {
-        sessions.set(k, { docId: res.doc_id, name: fileNameOf(S.filePath) });
+        sessions.set(k, { docId: res.doc_id, name: fileNameOf(S.filePath || _path) });
         order.push(k);
       }
       captureCurrent();
-      sessions.get(k).name = fileNameOf(S.filePath || sessions.get(k).name);
+      sessions.get(k).name = fileNameOf(S.filePath || _path || sessions.get(k).name);
       sessions.get(k).dirty = !!S.dirty;
       activeKey = k;
       renderBar();
