@@ -121,26 +121,32 @@ export function initCustomShortcuts(ctx) {
   function captureHandlesCombo(combo) {
     if (!combo) return false;
     const cmd = COMMANDS.find((c) => effectiveCombo(c.id) === combo);
-    if (!cmd) return false;
-    if (Object.prototype.hasOwnProperty.call(overrides, cmd.id)) return true;
-    return !NATIVE_DEFAULTS.has(combo);
+    if (cmd) {
+      if (Object.prototype.hasOwnProperty.call(overrides, cmd.id)) return true;
+      return !NATIVE_DEFAULTS.has(combo);
+    }
+    // A native default combo that the user remapped away or explicitly cleared must suppress its native handler.
+    if (NATIVE_DEFAULTS.has(combo)) {
+      const owner = COMMANDS.find((c) => c.def === combo);
+      if (owner && effectiveCombo(owner.id) !== combo) return true;
+    }
+    return false;
   }
   window.__pdfStudioCustomCaptureCombo = captureHandlesCombo;
 
   // Capture phase only for user-customized bindings so native default handlers stay untouched.
   window.addEventListener("keydown", (e) => {
     if (listeningId || e.repeat || e.defaultPrevented) return;
-    if (window.__regionPickActive || isModalOpen()) return;
+    if (window.__regionPickActive || isModalOpen() || document.querySelector(".ktip-badge")) return;
     const combo = comboFromEvent(e);
     if (!captureHandlesCombo(combo)) return;
-    const cmd = COMMANDS.find((c) => effectiveCombo(c.id) === combo);
-    if (!cmd) return;
+    const cmd = COMMANDS.find((c) => effectiveCombo(c.id) === combo) || null;
     const tag = document.activeElement?.tagName || "";
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(tag) || !!document.activeElement?.isContentEditable;
     if (inField) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    cmd.run();
+    if (cmd) cmd.run();
   }, true);
 
   // ---- Settings modal UI (reuses psm-modal styles) ----
@@ -189,7 +195,11 @@ export function initCustomShortcuts(ctx) {
     m.addEventListener("mousedown", (e) => { if (e.target === m) closeModal(); });
 
     window.addEventListener("keydown", (e) => {
-      if (!listeningId || m.classList.contains("hidden")) return;
+      if (m.classList.contains("hidden")) return;
+      if (!listeningId) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeModal(); }
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.key === "Escape") {

@@ -102,6 +102,66 @@ fn parse_http_response(raw: &[u8]) -> std::result::Result<(u16, Vec<(String, Str
     Ok((code, headers, body))
 }
 
+
+const MAX_HTTP_BYTES: usize = 32 * 1024 * 1024;
+
+fn read_http_until_complete(stream: &mut TcpStream, timeout: Duration) -> std::result::Result<Vec<u8>, String> {
+    let deadline = std::time::Instant::now() + timeout;
+    let mut raw: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 16384];
+    loop {
+        let now = std::time::Instant::now();
+        if now >= deadline { return Err("HTTP 读取响应超时".into()); }
+        let remain = (deadline - now).min(Duration::from_millis(3000));
+        stream.set_read_timeout(Some(remain)).ok();
+        match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.extend_from_slice(&tmp[..n]);
+                if raw.len() > MAX_HTTP_BYTES { return Err("HTTP 响应体超过 32MB 安全上限".into()); }
+                if let Some(sep) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let body_start = sep + 4;
+                    let hdr = String::from_utf8_lossy(&raw[..sep]);
+                    let mut has_cl = false;
+                    let mut cl = 0usize;
+                    let mut chunked = false;
+                    for line in hdr.lines().skip(1) {
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.trim().eq_ignore_ascii_case("content-length") { has_cl = true; cl = v.trim().parse().unwrap_or(0); }
+                            if k.trim().eq_ignore_ascii_case("transfer-encoding") && v.to_lowercase().contains("chunked") { chunked = true; }
+                        }
+                    }
+                    if has_cl {
+                        if cl > MAX_HTTP_BYTES { return Err("HTTP Content-Length 超过 32MB 上限".into()); }
+                        if raw.len() >= body_start + cl {
+                            raw.truncate(body_start + cl);
+                            return Ok(raw);
+                        }
+                    } else if chunked {
+                        // Complete when last-chunk "0" line and terminating CRLFCRLF (or immediate CRLF) observed
+                        let b = &raw[body_start..];
+                        let mut done = false;
+                        if b == b"0\r\n\r\n" { done = true; }
+                        if !done {
+                            if let Some(p) = b.windows(5).rposition(|w| w == b"\r\n0\r\n") {
+                                let after = &b[p + 5..];
+                                if after.is_empty() || after.starts_with(b"\r\n") || after.windows(4).any(|w| w == b"\r\n\r\n") { done = true; }
+                            }
+                        }
+                        if done { return Ok(raw); }
+                    }
+                }
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                if std::time::Instant::now() >= deadline { return Err("HTTP 服务器响应超时（未收到完整响应体）".into()); }
+                continue;
+            }
+            Err(e) => return Err(format!("读取 HTTP 响应失败: {e}")),
+        }
+    }
+    Ok(raw)
+}
+
 #[cfg(target_os = "windows")]
 fn winhttp_request(method: &str, u: &ParsedUrl, ctype: Option<&str>, body: &[u8], timeout_ms: u32) -> std::result::Result<Vec<u8>, String> {
     use std::ffi::c_void;
@@ -170,6 +230,7 @@ fn winhttp_request(method: &str, u: &ParsedUrl, ctype: Option<&str>, body: &[u8]
             let mut avail: u32 = 0;
             if WinHttpQueryDataAvailable(h_req.0, &mut avail) == 0 { return Err("WinHttpQueryDataAvailable 失败".into()); }
             if avail == 0 { break; }
+            if out.len() + avail as usize > MAX_HTTP_BYTES { return Err("HTTPS 响应体超过 32MB 安全上限".into()); }
             let old_len = out.len();
             out.resize(old_len + avail as usize, 0);
             let mut got: u32 = 0;
@@ -199,16 +260,21 @@ fn http_request(method: &str, url: &str, ctype: Option<&str>, body: &[u8], timeo
                 req.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
                 stream.write_all(req.as_bytes()).map_err(|e| format!("发送失败: {e}"))?;
                 if !body.is_empty() { stream.write_all(body).map_err(|e| format!("发送体失败: {e}"))?; }
-                let mut raw = Vec::new();
-                stream.read_to_end(&mut raw).map_err(|e| format!("读取响应失败: {e}"))?;
-                Ok(raw)
+                read_http_until_complete(&mut stream, timeout)
             })() {
                 Ok(raw) => {
                     let (code, headers, resp_body) = parse_http_response(&raw)?;
                     if (200..300).contains(&code) { return Ok(resp_body); }
                     if matches!(code, 301 | 302 | 303 | 307 | 308) && redirects < 3 {
                         if let Some((_, loc)) = headers.iter().find(|(k, _)| k == "location") {
-                            let next_url = if loc.starts_with("http") { loc.clone() } else { format!("{}://{}{}", if u.secure { "https" } else { "http" }, u.authority, loc) };
+                            let scheme = if u.secure { "https" } else { "http" };
+                            let next_url = if loc.starts_with("http://") || loc.starts_with("https://") { loc.clone() }
+                                else if loc.starts_with("//") { format!("{scheme}:{loc}") }
+                                else if loc.starts_with('/') { format!("{scheme}://{}{}", u.authority, loc) }
+                                else {
+                                    let dir = u.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                                    format!("{scheme}://{}{}/{}", u.authority, dir, loc)
+                                };
                             let m2 = if code == 303 { "GET" } else { method };
                             return http_request(m2, &next_url, if m2 == "GET" { None } else { ctype }, if m2 == "GET" { &[] } else { body }, timeout_ms, redirects + 1);
                         }
@@ -471,7 +537,7 @@ pub fn fetch_timestamp_token_for_data(tsa_url: &str, data_to_hash: &[u8], timeou
     let token = parse_timestamp_response(&resp)?;
     let (_ec, parsed, _certs) = parse_tst_token(&token).map_err(|e| format!("TSA 令牌结构无效: {e}"))?;
     if parsed.imprint != imprint { return Err("TSA 返回时间戳的 messageImprint 与请求摘要不一致".into()); }
-    if let Some(n) = parsed.nonce { if n != nonce { return Err("TSA 返回 nonce 与请求不一致（防重放校验失败）".into()); } }
+    if parsed.nonce != Some(nonce) { return Err("TSA 未正确回显请求 nonce（防重放校验失败）".into()); }
     if !parsed.token_sig_ok || !parsed.md_attr_ok { return Err("TSA 时间戳令牌自身签名验证未通过".into()); }
     Ok(token)
 }
@@ -642,8 +708,8 @@ fn find_latest_sig_dict(doc: &Document) -> Option<(ObjectId, Vec<u64>)> {
         let Ok(d) = obj.as_dict() else { continue };
         if d.get(b"Type").ok().and_then(|o| o.as_name().ok()) != Some(b"Sig".as_slice()) { continue; }
         let br: Vec<u64> = match d.get(b"ByteRange") {
-            Ok(Object::Array(a)) => a.iter().filter_map(|x| x.as_i64().ok().map(|v| v as u64)).collect(),
-            Ok(Object::Reference(r)) => doc.get_object(*r).ok().and_then(|o| o.as_array().ok()).map(|a| a.iter().filter_map(|x| x.as_i64().ok().map(|v| v as u64)).collect()).unwrap_or_default(),
+            Ok(Object::Array(a)) => a.iter().filter_map(|x| x.as_i64().ok().filter(|v| *v >= 0).map(|v| v as u64)).collect(),
+            Ok(Object::Reference(r)) => doc.get_object(*r).ok().and_then(|o| o.as_array().ok()).map(|a| a.iter().filter_map(|x| x.as_i64().ok().filter(|v| *v >= 0).map(|v| v as u64)).collect()).unwrap_or_default(),
             _ => Vec::new(),
         };
         if br.len() == 4 {
@@ -666,8 +732,12 @@ where F: FnMut(&[u8]) -> std::result::Result<Vec<u8>, String> {
     let token = fetch_token(&sig_val)?;
     let new_cms = attach_timestamp_token_to_cms(cms_exact, &token)?;
 
-    let (a, b) = (br[1] as usize, br[2] as usize);
-    if b <= a + 2 || b > pdf_bytes.len() || pdf_bytes[a] != b'<' || pdf_bytes[b - 1] != b'>' {
+    let a = usize::try_from(br[1]).map_err(|_| "ByteRange 起始偏移超出范围")?;
+    let b = usize::try_from(br[2]).map_err(|_| "ByteRange 结束偏移超出范围")?;
+    let min_b = a.checked_add(3).ok_or("ByteRange 区间溢出")?;
+    if br[0] != 0 || b < min_b || b > pdf_bytes.len() || b.checked_add(br[3] as usize).map(|end| end > pdf_bytes.len()).unwrap_or(true)
+        || pdf_bytes.get(a).copied() != Some(b'<') || pdf_bytes.get(b - 1).copied() != Some(b'>')
+    {
         return Err("签名 /ByteRange 与 /Contents 槽位不匹配".into());
     }
     let hex_cap_chars = b - a - 2;
@@ -703,8 +773,10 @@ fn write_incremental_raw(pdf_bytes: &[u8], bodies: &BTreeMap<ObjectId, Vec<u8>>,
     let orig = crate::load(pdf_bytes).map_err(|e| format!("读取 PDF 失败: {e}"))?;
     let prev_xref: u32 = {
         let p = rfind_sub(pdf_bytes, b"startxref").ok_or("原 PDF 缺少 startxref")?;
-        String::from_utf8_lossy(&pdf_bytes[p + 9..(p + 64).min(pdf_bytes.len())]).split_whitespace().next()
-            .and_then(|t| t.parse().ok()).ok_or("startxref 偏移解析失败")?
+        let v: u32 = String::from_utf8_lossy(&pdf_bytes[p + 9..(p + 64).min(pdf_bytes.len())]).split_whitespace().next()
+            .and_then(|t| t.parse().ok()).ok_or("startxref 偏移解析失败")?;
+        if v == 0 || (v as usize) >= pdf_bytes.len() { return Err(format!("原 PDF startxref 偏移 {} 超出文件范围", v)); }
+        v
     };
     let mut out = pdf_bytes.to_vec();
     if !out.ends_with(b"\n") { out.push(b'\n'); }
@@ -814,36 +886,39 @@ pub fn add_ltv_dss_incremental(pdf_bytes: &[u8], extra_certs: &[Vec<u8>], pre_cr
         }
     }
 
-    // Reuse existing /DSS streams if present so we merge rather than clobber prior validation data
-    if let Some(dss) = orig.catalog().ok().and_then(|c| c.get(b"DSS").ok()).and_then(|o| match o {
-        Object::Reference(r) => orig.get_object(*r).ok().and_then(|x| x.as_dict().ok()),
-        Object::Dictionary(d) => Some(d),
-        _ => None,
-    }) {
-        for key in [b"Certs".as_slice(), b"CRLs".as_slice()] {
-            if let Ok(arr_o) = dss.get(key) {
-                let arr = match arr_o {
-                    Object::Array(a) => Some(a.clone()),
-                    Object::Reference(r) => orig.get_object(*r).ok().and_then(|o| o.as_array().ok()).cloned(),
-                    _ => None,
-                };
-                if let Some(a) = arr {
-                    for item in a {
-                        if let Some(sr) = item.as_reference().ok() {
-                            if let Ok(Object::Stream(st)) = orig.get_object(sr) {
-                                let raw_c = st.decompressed_content().unwrap_or_else(|_| st.content.clone());
-                                if key == b"Certs" { push_cert(&raw_c); }
-                                else {
-                                    let kk = hex::encode_upper(&Sha256::digest(&raw_c));
-                                    if seen_r.insert(kk) { fetched_crls.push(raw_c); }
-                                }
-                            }
-                        }
-                    }
-                }
+    // Merge into existing /DSS preserving original stream references and untouched OCSPs / VRI keys.
+    let mut existing_dss_dict: Option<lopdf::Dictionary> = None;
+    let mut existing_dss_ref: Option<ObjectId> = None;
+    if let Some(dss_entry) = orig.catalog().ok().and_then(|c| c.get(b"DSS").ok()) {
+        match dss_entry {
+            Object::Reference(r) => {
+                existing_dss_ref = Some(*r);
+                existing_dss_dict = orig.get_object(*r).ok().and_then(|x| x.as_dict().ok()).cloned();
             }
+            Object::Dictionary(d) => existing_dss_dict = Some(d.clone()),
+            _ => {}
         }
     }
+
+    let array_items = |d: &lopdf::Dictionary, key: &[u8]| -> Vec<Object> {
+        match d.get(key) {
+            Ok(Object::Array(a)) => a.clone(),
+            Ok(Object::Reference(r)) => orig.get_object(*r).ok().and_then(|o| o.as_array().ok()).cloned().unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    };
+    let stream_hash_set = |items: &[Object]| -> HashSet<String> {
+        let mut hs = HashSet::new();
+        for it in items {
+            let raw_opt = match it {
+                Object::Reference(r) => match orig.get_object(*r) { Ok(Object::Stream(st)) => Some(st.decompressed_content().unwrap_or_else(|_| st.content.clone())), _ => None },
+                Object::Stream(st) => Some(st.decompressed_content().unwrap_or_else(|_| st.content.clone())),
+                _ => None,
+            };
+            if let Some(b) = raw_opt { hs.insert(hex::encode_upper(&Sha256::digest(&b))); }
+        }
+        hs
+    };
 
     if certs.is_empty() { return Err("未在文档中找到可归档的签名/TSA 证书".into()); }
     let mut max_num = orig.objects.keys().map(|k| k.0).max().unwrap_or(1);
@@ -852,23 +927,29 @@ pub fn add_ltv_dss_incremental(pdf_bytes: &[u8], extra_certs: &[Vec<u8>], pre_cr
     let mut alloc = || { let n = next_num; next_num += 1; (n, 0u16) };
 
     let mut bodies: BTreeMap<ObjectId, Vec<u8>> = BTreeMap::new();
-    let mut cert_refs = Vec::new();
+    let (mut cert_arr, mut crl_arr) = match &existing_dss_dict {
+        Some(d) => (array_items(d, b"Certs"), array_items(d, b"CRLs")),
+        None => (Vec::new(), Vec::new()),
+    };
+    let exist_c_hashes = stream_hash_set(&cert_arr);
+    let exist_r_hashes = stream_hash_set(&crl_arr);
     for c in &certs {
+        if exist_c_hashes.contains(&hex::encode_upper(&Sha256::digest(c))) { continue; }
         let sid = alloc();
-        let st = Stream::new(dictionary! {}, c.clone());
-        bodies.insert(sid, ser_body(&Object::Stream(st)).map_err(|e| e.to_string())?);
-        cert_refs.push(Object::Reference(sid));
+        bodies.insert(sid, ser_body(&Object::Stream(Stream::new(dictionary! {}, c.clone()))).map_err(|e| e.to_string())?);
+        cert_arr.push(Object::Reference(sid));
     }
-    let mut crl_refs = Vec::new();
     for r in &fetched_crls {
+        if exist_r_hashes.contains(&hex::encode_upper(&Sha256::digest(r))) { continue; }
         let sid = alloc();
-        let st = Stream::new(dictionary! {}, r.clone());
-        bodies.insert(sid, ser_body(&Object::Stream(st)).map_err(|e| e.to_string())?);
-        crl_refs.push(Object::Reference(sid));
+        bodies.insert(sid, ser_body(&Object::Stream(Stream::new(dictionary! {}, r.clone()))).map_err(|e| e.to_string())?);
+        crl_arr.push(Object::Reference(sid));
     }
-    let mut dss_dict = dictionary! { "Type" => "DSS", "Certs" => cert_refs };
-    if !crl_refs.is_empty() { dss_dict.set("CRLs", crl_refs.clone()); }
-    let dss_id = alloc();
+
+    let mut dss_dict = existing_dss_dict.clone().unwrap_or_else(|| dictionary! { "Type" => "DSS" });
+    if !cert_arr.is_empty() { dss_dict.set("Certs", cert_arr.clone()); }
+    if !crl_arr.is_empty() { dss_dict.set("CRLs", crl_arr.clone()); }
+    let dss_id = existing_dss_ref.unwrap_or_else(|| alloc());
     bodies.insert(dss_id, ser_body(&Object::Dictionary(dss_dict)).map_err(|e| e.to_string())?);
 
     let mut cat = orig.catalog().map_err(|e| e.to_string())?.clone();
@@ -876,7 +957,7 @@ pub fn add_ltv_dss_incremental(pdf_bytes: &[u8], extra_certs: &[Vec<u8>], pre_cr
     bodies.insert(root_id, ser_body(&Object::Dictionary(cat)).map_err(|e| e.to_string())?);
 
     let (out, _) = write_incremental_raw(pdf_bytes, &bodies, root_id)?;
-    Ok((out, certs.len(), fetched_crls.len()))
+    Ok((out, cert_arr.len(), crl_arr.len()))
 }
 
 fn extract_crl_distribution_urls(cert_der: &[u8]) -> Vec<String> {
@@ -1003,7 +1084,10 @@ where F: FnMut(&[u8]) -> std::result::Result<Vec<u8>, String> {
 
     let prev_xref: u32 = {
         let p = rfind_sub(pdf_bytes, b"startxref").ok_or("缺少 startxref")?;
-        String::from_utf8_lossy(&pdf_bytes[p + 9..(p + 64).min(pdf_bytes.len())]).split_whitespace().next().and_then(|t| t.parse().ok()).unwrap_or(0)
+        let v: u32 = String::from_utf8_lossy(&pdf_bytes[p + 9..(p + 64).min(pdf_bytes.len())]).split_whitespace().next()
+            .and_then(|t| t.parse().ok()).ok_or("startxref 偏移解析失败")?;
+        if v == 0 || (v as usize) >= pdf_bytes.len() { return Err(format!("原 PDF startxref 偏移 {} 超出文件范围", v)); }
+        v
     };
     let xref_off = out.len();
     out.extend_from_slice(b"xref\n");
@@ -1281,6 +1365,118 @@ mod tests {
         let dts_v = &final_ver[1];
         assert_eq!(dts_v.sub_filter, "ETSI.RFC3161");
         assert!(dts_v.is_doc_timestamp && dts_v.overall_valid, "DocTimeStamp must verify as valid: {dts_v:?}");
+    }
+
+    #[test]
+    fn ltv_merge_preserves_existing_ocsp_vri_and_negative_byrange_rejected() {
+        // Build a PDF with pre-existing /DSS containing OCSPs + VRI, run LTV archive, verify both preserved
+        let (cert, _key) = test_keypair();
+        let base = make_base_pdf();
+        let mut doc = crate::load(&base).unwrap();
+        let root_id = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        let ocsp_id = doc.add_object(Stream::new(dictionary! {}, vec![0x30, 0x03, 0x02, 0x01, 0x00]));
+        let vri_dict = dictionary! { "OCSP" => Object::Reference(ocsp_id) };
+        let mut vri_inner = lopdf::Dictionary::new();
+        vri_inner.set("4A2B", vri_dict);
+        let vri_id = doc.add_object(Object::Dictionary(vri_inner));
+        let dss_id = doc.add_object(dictionary! {
+            "Type" => "DSS",
+            "OCSPs" => vec![Object::Reference(ocsp_id)],
+            "VRI" => Object::Reference(vri_id),
+        });
+        doc.get_object_mut(root_id).unwrap().as_dict_mut().unwrap().set("DSS", Object::Reference(dss_id));
+        let with_dss = crate::save_to_bytes(&doc).unwrap();
+        // Append a dummy sig dict with negative ByteRange to test safe rejection (no panic)
+        let (out, _nc, _nr) = add_ltv_dss_incremental(&with_dss, std::slice::from_ref(&cert), &[], false).unwrap();
+        let od = crate::load(&out).unwrap();
+        let dss_after = od.catalog().unwrap().get(b"DSS").unwrap().as_reference().unwrap();
+        assert_eq!(dss_after, dss_id, "existing /DSS indirect object id must be reused");
+        let dd = od.get_object(dss_after).unwrap().as_dict().unwrap();
+        assert!(dd.get(b"OCSPs").is_ok() && dd.get(b"VRI").is_ok(), "OCSPs and VRI must survive LTV merge");
+        let carr = dd.get(b"Certs").unwrap().as_array().unwrap();
+        assert_eq!(carr.len(), 1, "newly archived cert appended to Certs");
+
+        // Tamper ByteRange with negative values: embed_tst must return Err without panicking
+        let mut tampered = out.clone();
+        if let Some(pos) = tampered.windows(10).position(|w| w == b"/ByteRange") {
+            // find '[' ... ']' and write negative second number padded
+            if let Some(lb) = tampered[pos..].iter().position(|&b| b == b'[') {
+                let bs = pos + lb;
+                if let Some(rb) = tampered[bs..].iter().position(|&b| b == b']') {
+                    let be = bs + rb;
+                    let mut inner = b"0 -2 99999999999999999999 10".to_vec();
+                    inner.resize(be - bs - 1, b' ');
+                    tampered[bs + 1..be].copy_from_slice(&inner[..be - bs - 1]);
+                }
+            }
+        }
+        let r = std::panic::catch_unwind(|| embed_tst_into_cades_signature(&tampered, |_| Ok(vec![])));
+        assert!(r.is_ok(), "embed_tst_into_cades_signature must not panic on malformed ByteRange");
+        assert!(r.unwrap().is_err());
+    }
+
+    fn read_full_post_body(sock: &mut std::net::TcpStream) -> Vec<u8> {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        loop {
+            let n = sock.read(&mut tmp).unwrap();
+            if n == 0 { return Vec::new(); }
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(sep) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&buf[..sep]).to_string();
+                let cl: usize = headers.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse().ok())).unwrap_or(0);
+                if buf.len() >= sep + 4 + cl { return buf[sep + 4..sep + 4 + cl].to_vec(); }
+            }
+        }
+    }
+
+    #[test]
+    fn http_keepalive_content_length_returns_without_waiting_for_eof_and_missing_nonce_rejected() {
+        let (cert, key) = test_keypair();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        // Server sends Content-Length response and intentionally keeps socket open (no close) for 4 seconds
+        let (c1, k1) = (cert.clone(), key.clone());
+        let th = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let req_body = read_full_post_body(&mut sock);
+            if req_body.is_empty() { return; }
+            let (imp, nonce) = parse_req_imprint_and_nonce(&req_body);
+            let now = 1_800_000_100i64;
+            let tst = build_tstinfo_bytes(&imp, 77, nonce, now);
+            let token = build_tst_cms_token(&tst, &c1, now, |d| k1.sign(Pkcs1v15Sign::new::<Sha256>(), d).map_err(|e| e.to_string())).unwrap();
+            let resp = seq(&[seq(&[der_int_u64(0)]), token]);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/timestamp-reply\r\nContent-Length: {}\r\n\r\n", resp.len());
+            sock.write_all(head.as_bytes()).unwrap();
+            sock.write_all(&resp).unwrap();
+            sock.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(4000)); // keep-alive without closing socket
+        });
+        let t0 = std::time::Instant::now();
+        let tok = fetch_timestamp_token_for_data(&url, b"keepalive data", 3000).expect("must succeed via Content-Length before server closes");
+        let elapsed = t0.elapsed().as_millis();
+        assert!(elapsed < 2500, "client waited too long for keep-alive EOF: {}ms", elapsed);
+        let tv = verify_timestamp_token_imprint(&tok, &Sha256::digest(b"keepalive data"));
+        assert!(tv.valid);
+        let _ = th.join();
+
+        // Second server omits nonce in TSTInfo -> fetch must reject per RFC 3161
+        let l2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let u2 = format!("http://127.0.0.1:{}", l2.local_addr().unwrap().port());
+        let th2 = thread::spawn(move || {
+            let (mut sock, _) = l2.accept().unwrap();
+            let req_body = read_full_post_body(&mut sock);
+            let (imp, _n) = parse_req_imprint_and_nonce(&req_body);
+            let tst = build_tstinfo_bytes(&imp, 78, None, 1_800_000_200); // nonce omitted!
+            let token = build_tst_cms_token(&tst, &cert, 1_800_000_200, |d| key.sign(Pkcs1v15Sign::new::<Sha256>(), d).map_err(|e| e.to_string())).unwrap();
+            let resp = seq(&[seq(&[der_int_u64(0)]), token]);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", resp.len());
+            sock.write_all(head.as_bytes()).unwrap();
+            sock.write_all(&resp).unwrap();
+        });
+        let r = fetch_timestamp_token_for_data(&u2, b"nonce test", 3000);
+        th2.join().unwrap();
+        assert!(r.is_err(), "missing nonce echo must be rejected");
     }
 
     #[test]

@@ -2038,6 +2038,35 @@ async fn pdf_pades_sign(state: State<'_, AppState>, doc_id: u64, save_path: Opti
     Ok(PadesSignCommandResult { base64: b64, output_path: out_path_str, page_count, signer_cn, thumbprint })
 }
 
+fn write_file_atomic_replace(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let target = std::path::Path::new(path);
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?; }
+    }
+    let tmp = target.with_extension(format!("pdfstudio-tmp-{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("写入临时文件失败: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" { fn MoveFileExW(existing: *const u16, new_path: *const u16, flags: u32) -> i32; }
+        let from: Vec<u16> = tmp.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let to: Vec<u16> = target.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        // MOVEFILE_REPLACE_EXISTING (1) | MOVEFILE_WRITE_THROUGH (8)
+        let ok = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0x9) };
+        if ok == 0 {
+            let err = std::io::Error::last_os_error();
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("替换目标文件失败: {err}"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::rename(&tmp, target).map_err(|e| { let _ = std::fs::remove_file(&tmp); format!("重命名临时文件失败: {e}") })?;
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LinearizeSaveResult {
@@ -2057,10 +2086,7 @@ async fn pdf_linearize_save(state: State<'_, AppState>, doc_id: u64, save_path: 
     }).await.map_err(|e| format!("线性化工作线程错误: {e}"))??;
     let doc = pdf_core::load(&out_bytes).map_err(|e| e.to_string())?;
     let page_count = doc.get_pages().len();
-    if let Some(parent) = std::path::Path::new(&save_path).parent() {
-        if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-    }
-    std::fs::write(&save_path, &out_bytes).map_err(|e| format!("写入线性化文件失败: {e}"))?;
+    write_file_atomic_replace(&save_path, &out_bytes)?;
     Ok(LinearizeSaveResult { output_path: save_path, page_count, original_size: orig_len, output_size: out_bytes.len() })
 }
 
@@ -2082,10 +2108,7 @@ async fn pdf_ltv_archive(state: State<'_, AppState>, doc_id: u64, save_path: Opt
 
     let out_path_str = save_path.unwrap_or_default();
     if !out_path_str.is_empty() {
-        if let Some(parent) = std::path::Path::new(&out_path_str).parent() {
-            if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-        }
-        std::fs::write(&out_path_str, &out_bytes).map_err(|e| format!("保存 LTV 归档 PDF 失败: {e}"))?;
+        write_file_atomic_replace(&out_path_str, &out_bytes)?;
     }
     let b64 = commit_bytes_return(&state, doc_id, out_bytes)?;
     Ok(LtvArchiveCommandResult { base64: b64, output_path: out_path_str, certs_archived: n_certs, crls_archived: n_crls })
@@ -2121,10 +2144,7 @@ async fn pdf_doc_timestamp(state: State<'_, AppState>, doc_id: u64, save_path: O
 
     let out_path_str = save_path.unwrap_or_default();
     if !out_path_str.is_empty() {
-        if let Some(parent) = std::path::Path::new(&out_path_str).parent() {
-            if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-        }
-        std::fs::write(&out_path_str, &out_bytes).map_err(|e| format!("保存文档时间戳 PDF 失败: {e}"))?;
+        write_file_atomic_replace(&out_path_str, &out_bytes)?;
     }
     let page_count = pdf_core::load(&out_bytes).map_err(|e| e.to_string())?.get_pages().len();
     let b64 = commit_bytes_return(&state, doc_id, out_bytes)?;
