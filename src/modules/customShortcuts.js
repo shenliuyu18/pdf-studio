@@ -31,6 +31,10 @@ export function initCustomShortcuts(ctx) {
     { id: "page-organizer", label: "页面组织器…", def: "", run: clickId("btn-page-organizer") },
     { id: "redact", label: "密文脱敏（内容级）…", def: "", run: clickId("btn-redact") },
     { id: "watermark", label: "添加水印…", def: "", run: clickId("btn-watermark") },
+    { id: "latex-formula", label: "插入 LaTeX 数学公式…", def: "", run: () => UI.openLatexFormulaDialog?.() },
+    { id: "latex-compile", label: "LaTeX 编译与预览 (.tex)…", def: "", run: () => UI.openLatexCompileDialog?.() },
+    { id: "latex-export", label: "导出 PDF 文本为 LaTeX (.tex)…", def: "", run: () => UI.runLatexExportFlow?.() },
+    { id: "latex-import", label: "导入外部公式图片 / PDF…", def: "", run: () => UI.openLatexImportDialog?.() },
   ];
   const byId = new Map(COMMANDS.map((c) => [c.id, c]));
 

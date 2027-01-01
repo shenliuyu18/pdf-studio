@@ -1,0 +1,22 @@
+.lx-card { width: min(820px, 94vw); max-height: 90vh; }
+.lx-label { display: block; font-size: 12px; font-weight: 600; color: var(--text, #1f2328); margin: 8px 0 4px; }
+.lx-tex-input, .lx-code-input, .lx-path-input {
+  width: 100%; box-sizing: border-box; border: 1px solid var(--border-strong, #c9c5d6); border-radius: 5px;
+  padding: 7px 9px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; line-height: 1.5;
+  background: var(--surface, #fff); color: var(--text, #1f2328); resize: vertical;
+}
+.lx-code-input { font-size: 12.5px; min-height: 170px; }
+.lx-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.lx-chip { padding: 3px 9px; border: 1px solid var(--border-strong, #c9c5d6); border-radius: 12px; background: var(--surface, #fff); font-size: 12px; cursor: pointer; }
+.lx-chip:hover { border-color: var(--accent); color: var(--accent); }
+.lx-preview { border: 1px dashed var(--border-strong, #c9c5d6); border-radius: 6px; min-height: 96px; display: flex; align-items: center; justify-content: center; padding: 14px; background: #fff; overflow: auto; }
+.lx-preview svg { max-width: 100%; height: auto; }
+.lx-row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; margin-top: 6px; }
+.lx-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.lx-field input, .lx-field select { padding: 5px 8px; border: 1px solid var(--border-strong, #c9c5d6); border-radius: 5px; font-size: 12px; background: var(--surface, #fff); color: var(--text, #1f2328); }
+.lx-err { color: #c0392b; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
+.lx-note { font-size: 12px; color: #666; line-height: 1.55; }
+.lx-log { max-height: 190px; overflow: auto; background: #16181d; color: #e6e8ee; border-radius: 6px; padding: 8px 10px; font-family: Consolas, monospace; font-size: 11.5px; white-space: pre-wrap; margin-top: 8px; }
+.lx-ok { color: #1e7e34; font-weight: 600; }
+.lx-fail { color: #c0392b; font-weight: 600; }
+.lx-bs-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
