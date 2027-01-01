@@ -7,10 +7,11 @@ export function initConvertStudio(ctx) {
   const { S, UI, invoke, setStatus, openModal, openConfirmModal, openDialog, saveDialog } = ctx;
   const $ = (id) => document.getElementById(id);
 
-  async function exportPdfToOffice(kind, label, ext) {
+  async function exportPdfToOffice(kind, label, ext, presetMode) {
     if (!S.docId) { setStatus("请先打开 PDF 文档"); return; }
-    let mode = "layout";
-    if (kind === "docx") {
+    let mode = presetMode || "layout";
+    if (kind === "docx" && (typeof presetMode !== "string" || !presetMode)) {
+      mode = "layout";
       const r = await openModal({
         title: "PDF 导出为 Word（.docx）",
         fields: [
@@ -120,8 +121,18 @@ export function initConvertStudio(ctx) {
     }
   }
 
-  async function htmlTxtToPdf() {
-    const r = await openModal({
+  async function htmlTxtToPdf(presetModeArg) {
+    const presetMode = typeof presetModeArg === "string" ? presetModeArg : "";
+    let r;
+    if (presetMode === "url") {
+      r = await openModal({
+        title: "网页 URL 转 PDF",
+        fields: [{ key: "url", label: "网页地址（http:// 或 https://）", type: "text", value: "", span: 2 }],
+      });
+    } else if (presetMode === "html" || presetMode === "txt") {
+      r = { mode: presetMode, url: "" };
+    } else {
+      r = await openModal({
       title: "网页 / HTML / TXT 离线转 PDF",
       fields: [
         { key: "mode", label: "输入类型", type: "select", value: "url", span: 2, options: [
@@ -131,7 +142,8 @@ export function initConvertStudio(ctx) {
         ] },
         { key: "url", label: "网页地址（http:// 或 https://）", type: "text", value: "", span: 2, visibleIf: (v) => v.mode === "url" },
       ],
-    });
+      });
+    }
     if (!r || r.__extra) return;
     const mode = String(r.mode || "url");
     let input = String(r.url || "").trim();
@@ -153,8 +165,9 @@ export function initConvertStudio(ctx) {
     } catch (e) { setStatus("网页/文本转 PDF 失败：" + e); }
   }
 
-  async function ofdConvertDialog() {
-    const r = await openModal({
+  async function ofdConvertDialog(presetDirArg) {
+    const presetDir = typeof presetDirArg === "string" ? presetDirArg : "";
+    const r = presetDir ? { dir: presetDir } : await openModal({
       title: "OFD 与 PDF 互转（GB/T 33190 纯离线）",
       fields: [
         { key: "dir", label: "转换方向", type: "select", value: "ofd_to_pdf", span: 2, options: [
@@ -193,6 +206,11 @@ export function initConvertStudio(ctx) {
   bind("btn-export-page-images", exportPageImages);
   bind("btn-images-to-pdf", imagesToPdf);
   bind("btn-to-pdf-from-files", filesToPdfBatch);
-  bind("btn-ofd-convert", ofdConvertDialog);
-  bind("btn-html-txt-to-pdf", htmlTxtToPdf);
+  bind("btn-ofd-convert", () => ofdConvertDialog());
+  bind("btn-html-txt-to-pdf", () => htmlTxtToPdf());
+  UI.convertPresets = {
+    docx: (mode) => exportPdfToOffice("docx", "Word", "docx", typeof mode === "string" ? mode : undefined),
+    htmlTxt: (mode) => htmlTxtToPdf(mode),
+    ofd: (dir) => ofdConvertDialog(dir),
+  };
 }

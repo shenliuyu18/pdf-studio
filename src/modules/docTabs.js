@@ -326,6 +326,7 @@ export function initDocTabs(ctx) {
     if (!e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
     const key = (e.key || "").toLowerCase();
     if (key !== "t" && key !== "w") return;
+    if (window.__pdfStudioCustomCaptureCombo && window.__pdfStudioCustomCaptureCombo(key === "t" ? "Ctrl+T" : "Ctrl+W")) return;
     const modalOpen = ["text-modal", "confirm-modal"].some((id) => {
       const el = document.getElementById(id);
       return el && !el.classList.contains("hidden");

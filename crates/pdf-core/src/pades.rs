@@ -44,7 +44,7 @@ fn der_len(n: usize) -> Vec<u8> {
     out
 }
 
-fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + 9 + body.len());
     out.push(tag);
     out.extend_from_slice(&der_len(body.len()));
@@ -52,16 +52,16 @@ fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn concat(parts: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn concat(parts: &[Vec<u8>]) -> Vec<u8> {
     let cap: usize = parts.iter().map(|p| p.len()).sum();
     let mut out = Vec::with_capacity(cap);
     for p in parts { out.extend_from_slice(p); }
     out
 }
 
-fn seq(parts: &[Vec<u8>]) -> Vec<u8> { tlv(0x30, &concat(parts)) }
+pub(crate) fn seq(parts: &[Vec<u8>]) -> Vec<u8> { tlv(0x30, &concat(parts)) }
 
-fn set_of_sorted(mut items: Vec<Vec<u8>>) -> Vec<u8> {
+pub(crate) fn set_of_sorted(mut items: Vec<Vec<u8>>) -> Vec<u8> {
     items.sort_by(|a, b| a.as_slice().cmp(b.as_slice()));
     tlv(0x31, &concat(&items))
 }
@@ -78,7 +78,7 @@ fn base128(mut v: u64) -> Vec<u8> {
     stack
 }
 
-fn der_oid(dotted: &str) -> Vec<u8> {
+pub(crate) fn der_oid(dotted: &str) -> Vec<u8> {
     let arcs: Vec<u64> = dotted.split('.').filter_map(|x| x.parse().ok()).collect();
     let mut body = Vec::new();
     if arcs.len() >= 2 {
@@ -88,19 +88,19 @@ fn der_oid(dotted: &str) -> Vec<u8> {
     tlv(0x06, &body)
 }
 
-fn oid_content(dotted: &str) -> Vec<u8> {
+pub(crate) fn oid_content(dotted: &str) -> Vec<u8> {
     let t = der_oid(dotted);
     let (_, body) = parse_first(&t).map(|v| (v.tag, v.body)).unwrap_or((0x06, &t[2..]));
     body.to_vec()
 }
 
-fn der_null() -> Vec<u8> { vec![0x05, 0x00] }
-fn alg_id_sha256() -> Vec<u8> { seq(&[der_oid(OID_SHA256), der_null()]) }
-fn alg_id_sha256_rsa() -> Vec<u8> { seq(&[der_oid(OID_SHA256_RSA), der_null()]) }
-fn der_octet(b: &[u8]) -> Vec<u8> { tlv(0x04, b) }
+pub(crate) fn der_null() -> Vec<u8> { vec![0x05, 0x00] }
+pub(crate) fn alg_id_sha256() -> Vec<u8> { seq(&[der_oid(OID_SHA256), der_null()]) }
+pub(crate) fn alg_id_sha256_rsa() -> Vec<u8> { seq(&[der_oid(OID_SHA256_RSA), der_null()]) }
+pub(crate) fn der_octet(b: &[u8]) -> Vec<u8> { tlv(0x04, b) }
 fn der_utf8(s: &str) -> Vec<u8> { tlv(0x0C, s.as_bytes()) }
 
-fn der_int_u64(v: u64) -> Vec<u8> {
+pub(crate) fn der_int_u64(v: u64) -> Vec<u8> {
     if v == 0 { return vec![0x02, 0x01, 0x00]; }
     let b = v.to_be_bytes();
     let first = b.iter().position(|x| *x != 0).unwrap_or(7);
@@ -122,7 +122,7 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn format_utc_compact(unix_secs: i64) -> String {
+pub(crate) fn format_utc_compact(unix_secs: i64) -> String {
     let days = unix_secs.div_euclid(86400);
     let secs_day = unix_secs.rem_euclid(86400);
     let (y, m, d) = civil_from_days(days);
@@ -132,7 +132,7 @@ fn format_utc_compact(unix_secs: i64) -> String {
     format!("{:04}{:02}{:02}{:02}{:02}{:02}Z", y, m, d, hh, mm, ss)
 }
 
-fn der_utctime(unix_secs: i64) -> Vec<u8> {
+pub(crate) fn der_utctime(unix_secs: i64) -> Vec<u8> {
     let full = format_utc_compact(unix_secs);
     let yy = &full[2..4];
     tlv(0x17, format!("{yy}{}", &full[4..]).as_bytes())
@@ -151,7 +151,7 @@ pub struct TlvView<'a> {
     pub body: &'a [u8],
 }
 
-fn read_tlv_at<'a>(input: &'a [u8], pos: &mut usize) -> Result<TlvView<'a>, String> {
+pub(crate) fn read_tlv_at<'a>(input: &'a [u8], pos: &mut usize) -> Result<TlvView<'a>, String> {
     if *pos + 2 > input.len() { return Err("DER TLV 截断".into()); }
     let start = *pos;
     let tag = input[start];
@@ -171,12 +171,12 @@ fn read_tlv_at<'a>(input: &'a [u8], pos: &mut usize) -> Result<TlvView<'a>, Stri
     Ok(TlvView { tag, raw: &input[start..*pos], body })
 }
 
-fn parse_first(input: &[u8]) -> Result<TlvView<'_>, String> {
+pub(crate) fn parse_first(input: &[u8]) -> Result<TlvView<'_>, String> {
     let mut p = 0;
     read_tlv_at(input, &mut p)
 }
 
-fn children_of(body: &[u8]) -> Result<Vec<TlvView<'_>>, String> {
+pub(crate) fn children_of(body: &[u8]) -> Result<Vec<TlvView<'_>>, String> {
     let mut out = Vec::new();
     let mut p = 0usize;
     while p < body.len() {
@@ -746,7 +746,7 @@ where F: FnMut(&[u8; 32]) -> Result<Vec<u8>, String> {
         out.extend_from_slice(format!("{} {}\n", start.0, run_end - idx).as_bytes());
         for id in &sorted_entries[idx..run_end] {
             let off = offsets[id];
-            out.extend_from_slice(format!("{:010} {:05} n \r\n", off, id.1).as_bytes());
+            out.extend_from_slice(format!("{:010} {:05} n\r\n", off, id.1).as_bytes());
         }
         idx = run_end;
     }
@@ -818,6 +818,11 @@ pub struct PadesSigVerify {
     pub file_size: usize,
     pub bytes_after_last_signed_range: usize,
     pub has_incremental_changes_after_sign: bool,
+    pub is_doc_timestamp: bool,
+    pub has_timestamp: bool,
+    pub timestamp_valid: bool,
+    pub timestamp_time: String,
+    pub timestamp_authority: String,
 }
 
 fn decode_hex_cms_string(obj: &Object) -> Result<Vec<u8>, String> {
@@ -835,7 +840,7 @@ fn decode_hex_cms_string(obj: &Object) -> Result<Vec<u8>, String> {
 }
 
 /// Parse outer DER SEQUENCE byte length so trailing '0' hex padding inside PDF /Contents can be stripped.
-fn exact_cms_bytes(raw_decoded: &[u8]) -> Result<&[u8], String> {
+pub(crate) fn exact_cms_bytes(raw_decoded: &[u8]) -> Result<&[u8], String> {
     if raw_decoded.len() < 2 { return Err("Contents 数据过短".into()); }
     let first_len = raw_decoded[1];
     let (hdr_len, body_len) = if first_len & 0x80 == 0 {
@@ -883,17 +888,41 @@ pub fn verify_pades_signatures(pdf_bytes: &[u8]) -> Vec<PadesSigVerify> {
         let mut cert_hash_hex = String::new();
         let mut signing_time = d.get(b"M").ok().map(pdf_string_str).unwrap_or_default();
 
+        let mut is_doc_timestamp = false;
+        let mut has_timestamp = false;
+        let mut timestamp_valid = false;
+        let mut timestamp_time = String::new();
+        let mut timestamp_authority = String::new();
         if byte_range_valid {
-            if let Ok(contents_obj) = d.get(b"Contents") {
+            let mut signed_region = Vec::with_capacity(a1 + a3);
+            signed_region.extend_from_slice(&pdf_bytes[a0..a0 + a1]);
+            signed_region.extend_from_slice(&pdf_bytes[a2..a2 + a3]);
+            if sub_filter == "ETSI.RFC3161" {
+                is_doc_timestamp = true;
+                if let Ok(contents_obj) = d.get(b"Contents") {
+                    if let Ok(raw_bytes) = decode_hex_cms_string(contents_obj) {
+                        if let Ok(tok) = exact_cms_bytes(&raw_bytes) {
+                            if let Ok((_ec, info, _certs)) = crate::tsa::parse_tst_token(tok) {
+                                subject_cn = info.tsa_cn.clone();
+                                timestamp_time = info.gen_time_text.clone();
+                                digest_matches = info.hash_is_sha256 && info.imprint == Sha256::digest(&signed_region).to_vec();
+                                signature_math_valid = info.token_sig_ok && info.md_attr_ok;
+                                cert_binding_valid = true;
+                                overall_valid = digest_matches && signature_math_valid;
+                                timestamp_valid = overall_valid;
+                                has_timestamp = true;
+                                timestamp_authority = info.tsa_cn;
+                            }
+                        }
+                    }
+                }
+            } else if let Ok(contents_obj) = d.get(b"Contents") {
                 if let Ok(raw_bytes) = decode_hex_cms_string(contents_obj) {
                     if let Ok(cms) = exact_cms_bytes(&raw_bytes) {
                         if let Ok(parsed) = parse_cms(cms) {
                             subject_cn = cert_subject_cn(&parsed.signer_cert_der);
                             if signing_time.is_empty() { signing_time = parsed.signing_time.clone(); }
                             cert_hash_hex = cert_sha256_hex(&parsed.signer_cert_der);
-                            let mut signed_region = Vec::with_capacity(a1 + a3);
-                            signed_region.extend_from_slice(&pdf_bytes[a0..a0 + a1]);
-                            signed_region.extend_from_slice(&pdf_bytes[a2..a2 + a3]);
                             let actual_digest = Sha256::digest(&signed_region);
                             digest_matches = parsed.content_type_ok && actual_digest.as_slice() == parsed.message_digest.as_slice();
                             let attrs_digest = Sha256::digest(&parsed.attrs_set_for_hash);
@@ -905,6 +934,16 @@ pub fn verify_pades_signatures(pdf_bytes: &[u8]) -> Vec<PadesSigVerify> {
                                 cert_binding_valid = expected_ch.as_slice() == actual_ch.as_slice();
                             } else { cert_binding_valid = true; }
                             overall_valid = digest_matches && signature_math_valid && cert_binding_valid;
+
+                            let tokens = crate::tsa::extract_timestamp_tokens_from_cms(cms);
+                            if !tokens.is_empty() {
+                                has_timestamp = true;
+                                let expected_imp = Sha256::digest(&parsed.signature);
+                                for t in &tokens {
+                                    let tv = crate::tsa::verify_timestamp_token_imprint(t, &expected_imp);
+                                    if tv.valid { timestamp_valid = true; timestamp_time = tv.gen_time_text; timestamp_authority = tv.tsa_subject_cn; break; }
+                                }
+                            }
                         }
                     }
                 }
@@ -922,6 +961,7 @@ pub fn verify_pades_signatures(pdf_bytes: &[u8]) -> Vec<PadesSigVerify> {
             cert_binding_valid, overall_valid, subject_cn, cert_sha256_hex: cert_hash_hex,
             file_size: pdf_bytes.len(), bytes_after_last_signed_range: pdf_bytes.len().saturating_sub(end_signed),
             has_incremental_changes_after_sign: has_post,
+            is_doc_timestamp, has_timestamp, timestamp_valid, timestamp_time, timestamp_authority,
         });
     }
     // Stable ordering by byte_range start (chronological order of signatures).
