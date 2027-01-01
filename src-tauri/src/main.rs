@@ -2591,6 +2591,72 @@ fn pdf_replace_pages_from_file(
     Ok(encode(&out))
 }
 
+#[cfg(target_os = "windows")]
+fn enable_webview_pinch_zoom(webview: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+    type QueryInterfaceFn = unsafe extern "system" fn(*mut c_void, *const u8, *mut *mut c_void) -> i32;
+    type GetPinchFn = unsafe extern "system" fn(*mut c_void, *mut i32) -> i32;
+    type SetPinchFn = unsafe extern "system" fn(*mut c_void, i32) -> i32;
+    type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+
+    #[repr(align(4))]
+    struct AlignedIid([u8; 16]);
+    // IID_ICoreWebView2Settings5 = {183e7052-1d03-43a0-ab99-98e043b66b39}
+    let iid = AlignedIid([
+        0x52, 0x70, 0x3e, 0x18, 0x03, 0x1d, 0xa0, 0x43,
+        0xab, 0x99, 0x98, 0xe0, 0x43, 0xb6, 0x6b, 0x39,
+    ]);
+
+    let dispatch = webview.with_webview(move |pwv| unsafe {
+        let run = || -> Result<String, String> {
+            let controller = pwv.controller();
+            let webview = controller.CoreWebView2().map_err(|e| format!("CoreWebView2: {e}"))?;
+            let settings = webview.Settings().map_err(|e| format!("Settings: {e}"))?;
+            if std::mem::size_of_val(&settings) != std::mem::size_of::<*mut c_void>() {
+                return Err("unexpected settings wrapper size".into());
+            }
+            let raw_settings = std::ptr::read(&settings as *const _ as *const *mut c_void);
+            if raw_settings.is_null() {
+                return Err("null settings pointer".into());
+            }
+            let vt = *(raw_settings as *mut *mut *mut c_void);
+            if vt.is_null() {
+                return Err("null settings vtable".into());
+            }
+            let qi: QueryInterfaceFn = std::mem::transmute(*vt);
+            let mut s5: *mut c_void = std::ptr::null_mut();
+            let hr_qi = qi(raw_settings, iid.0.as_ptr(), &mut s5);
+            if hr_qi < 0 || s5.is_null() {
+                return Err(format!("QI Settings5 failed hr={hr_qi}"));
+            }
+            let vt5 = *(s5 as *mut *mut *mut c_void);
+            if vt5.is_null() {
+                return Err("null settings5 vtable".into());
+            }
+            let get_fn: GetPinchFn = std::mem::transmute(*vt5.add(29));
+            let set_fn: SetPinchFn = std::mem::transmute(*vt5.add(30));
+            let rel: ReleaseFn = std::mem::transmute(*vt5.add(2));
+            let mut before: i32 = -1;
+            let _ = get_fn(s5, &mut before);
+            let hr_set = set_fn(s5, 1);
+            let mut after: i32 = -1;
+            let _ = get_fn(s5, &mut after);
+            rel(s5);
+            if hr_set < 0 || after != 1 {
+                return Err(format!("SetIsPinchZoomEnabled failed hr={hr_set} after={after}"));
+            }
+            Ok(format!("IsPinchZoomEnabled before={before} after={after}"))
+        };
+        match run() {
+            Ok(msg) => eprintln!("pdf-studio native pinch zoom ok: {msg}"),
+            Err(e) => eprintln!("pdf-studio native pinch zoom failed: {e}"),
+        }
+    });
+    if let Err(e) = dispatch {
+        eprintln!("pdf-studio native pinch zoom dispatch failed: {e}");
+    }
+}
+
 fn main() {
     cli_batch::exit_if_cli();
     tauri::Builder::default()
@@ -2609,6 +2675,13 @@ fn main() {
         .manage(AppState {
             docs: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(0),
+        })
+        .setup(|app| {
+            #[cfg(target_os = "windows")]
+            if let Some(win) = app.get_webview_window("main") {
+                enable_webview_pinch_zoom(&win);
+            }
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             open_document,
