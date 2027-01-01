@@ -32,6 +32,7 @@ import { initReadOutLoud } from "./modules/readOutLoud.js";
 import { initM13Tools } from "./modules/m13Tools.js";
 import { initCustomShortcuts } from "./modules/customShortcuts.js";
 import { initLinearizeWeb } from "./modules/linearizeWeb.js";
+import { initLatexStudio } from "./modules/latexStudio.js";
 import "./modules/uiMotionPolish.js";
 import "./styles/officePolish.css";
 
@@ -1916,6 +1917,7 @@ const ttsCtl = initReadOutLoud({ S, invoke, setStatus });
 UI.tts = ttsCtl;
 const m13Ctl = initM13Tools({ ...proPanelCtx, openResultAsNewDoc });
 initLinearizeWeb(proPanelCtx);
+initLatexStudio({ ...proPanelCtx, pickRegion, afterOp, openPath });
 initCustomShortcuts({
   ...proPanelCtx,
   openFile, doSave, openSaveAsBackstage, printDocument, undo, redo,
@@ -3567,6 +3569,10 @@ function renderDocInfoPanel() {
   const cmdInput = document.getElementById("cmd-search");
   const cmdBox = document.getElementById("cmd-results");
   const KW = {
+    "btn-latex-formula": "latex gongshi tex 数学公式 公式",
+    "btn-latex-compile": "latex tex xelatex bianyi 编译",
+    "btn-latex-export": "latex tex daochu 导出",
+    "btn-latex-import": "latex tex formula pdf 公式 导入",
     "btn-open": "open dakai", "btn-save-as": "save as cunk", "btn-print": "print dayin", "btn-merge": "merge hebing",
     "btn-split": "split chaifen", "btn-extract": "extract tiqu", "btn-rot-ccw": "rotate left xuanzhuan", "btn-rot-cw": "rotate right xuanzhuan",
     "btn-watermark": "watermark shuiyin", "btn-crop": "crop caijian", "btn-encrypt-save": "encrypt password jiami", "btn-remove-password": "remove password unlock decrypt 移除密码 解密", "btn-select-text": "select text copy 选择文本 复制文字", "btn-annot-select": "select move annotation 选择 移动 批注", "btn-sticky-note": "sticky note 便签 批注", "btn-underline": "underline 下划线 批注", "btn-strikeout": "strikethrough 删除线 批注", "btn-squiggly": "squiggly 波浪线 批注", "btn-ellipse": "circle ellipse 椭圆 批注", "btn-arrow": "arrow 箭头 批注", "btn-seal-stamp": "stamp seal 图章 印章", "btn-true-text-edit": "inline edit text 原位 改字 真编辑", "btn-obj-select": "object image shape edit 对象 图片 图形 编辑", "btn-pro-watermark": "watermark advanced 高级 水印 衬底 平铺", "btn-pro-hf": "header footer macro 页眉 页脚 宏", "btn-bates": "bates number 贝茨 编号 法律", "btn-redact-preview": "redact preview 脱敏 预览 标记", "btn-redact-apply": "redact apply sanitize 应用 脱敏 彻底", "btn-form-fill-mode": "form fill interactive 交互 填表 表单 填写", "btn-form-design-mode": "form designer field 表单 设计 字段 创建", "btn-view-hand": "hand pan tool 抓手 平移", "btn-view-spread": "spread facing pages 对开 双页", "btn-view-rot": "rotate view only 旋转 视图", "btn-rulers": "ruler guide 标尺 参考线", "btn-loupe": "loupe magnifier 放大镜 局部", "btn-page-organizer": "page organizer arrange 组织 页面 排列", "btn-merge-multi": "merge multiple files 多文件 合并 书签", "btn-cropbox-pick": "cropbox trim box 裁剪框 框选", "btn-page-size": "resize page size A4 统一 尺寸", "btn-split-spread": "split pages halves 双页 拆分 横向", "btn-pro-measure": "measure length distance 测量 长度 距离", "btn-measure-area": "measure area perimeter 测量 面积 周长", "btn-measure-calib": "scale calibration 比例 校准 测量", "btn-ocr-batch": "ocr batch offline tesseract 全文 识别 离线 文字", "btn-adv-optimize": "optimize compress jpeg dpi 高级 优化 压缩 降采样", "btn-preflight": "preflight pdfa prepress 印前 预检 检查", "btn-pdf-to-docx": "export word docx 导出 word", "btn-pdf-to-xlsx": "export excel xlsx 导出 excel 表格", "btn-pdf-to-pptx": "export ppt powerpoint pptx 导出 演示 幻灯片", "btn-export-page-images": "export pages images png 导出 页图 图片", "btn-images-to-pdf": "images to pdf 图片 合成 pdf", "btn-to-pdf-from-files": "convert to pdf office batch 文件 转换 pdf", "btn-ofd-convert": "ofd gb33190 互转 转换", "btn-html-txt-to-pdf": "html url txt to pdf 网页 文本 转换", "btn-pades-sign": "pades digital signature cert cng 数字签名 证书", "btn-pades-verify": "verify signature pades 验签 验证 签名", "btn-js-console": "javascript quickjs sandbox console 脚本 沙箱 控制台", "btn-js-scripts": "pdf javascript scripts 文档 脚本", "btn-action-wizard": "action wizard batch 动作 向导 批处理","btn-page-bg-image": "background image 底图 背景图片", "btn-link-add": "link url hyperlink 链接 超链接 添加", "btn-link-list": "manage links 管理链接 链接列表", "btn-reflow-view": "reflow liquid mode 重排 流式阅读", "btn-doc-inspector": "inspect document privacy remove hidden 审查 隐私 清理","btn-form-auto-detect": "auto detect form fields 识别表单 自动识别 表单域", "btn-export-extra": "export html rtf epub svg 导出 电子书 网页", "btn-clipboard-to-pdf": "clipboard image new pdf 剪贴板 新建 图片", "btn-hotfolder": "hot folder watch batch 热文件夹 自动批处理 监视", "btn-tts-read": "read out loud tts speech voice 朗读 语音",
@@ -3611,7 +3617,7 @@ function renderDocInfoPanel() {
         seen.add(btn.id);
         const use = btn.querySelector("use");
         const icon = use ? use.getAttribute("href") : "#i-cursor";
-        cmdIndex.push({ label, cat, icon, kw: KW[btn.id] || "", btn, run: () => { closeCmdPalette(); UI.closeBackstage(); btn.click(); } });
+        cmdIndex.push({ label, cat: btn.dataset.cat || cat, icon, kw: KW[btn.id] || "", btn, run: () => { closeCmdPalette(); UI.closeBackstage(); btn.click(); } });
       });
     }
     // Tab navigation & backstage pages
@@ -5315,6 +5321,18 @@ function pickRegion(opts = {}) {
       for (const id of ["btn-sign", "btn-visiblesign", "btn-verify"]) {
         const b = $id(id); if (b) park.appendChild(b);
       }
+      const lxCmds = [
+        ["btn-latex-formula", "插入 LaTeX 数学公式", () => UI.openLatexFormulaDialog?.()],
+        ["btn-latex-compile", "LaTeX 编译与预览 .tex 文档", () => UI.openLatexCompileDialog?.()],
+        ["btn-latex-export", "导出为 LaTeX tex 源文件", () => UI.runLatexExportFlow?.()],
+        ["btn-latex-import", "导入外部公式图片或 PDF", () => UI.openLatexImportDialog?.()],
+      ];
+      for (const [id, label, fn] of lxCmds) {
+        const b = document.createElement("button");
+        b.type = "button"; b.id = id; b.className = "rsm"; b.textContent = label; b.dataset.cat = "转换";
+        b.onclick = fn;
+        park.appendChild(b);
+      }
     }
     attachSplit($id("btn-pades-sign"), () => [
       { label: "PAdES 数字签名（证书 / PFX，支持 TSA 时间戳）…", icon: "#i-sign", run: () => $id("btn-pades-sign")?.click() },
@@ -5338,6 +5356,7 @@ function pickRegion(opts = {}) {
       { label: "HTML 网页 (.html)", icon: "#i-export", run: () => UI.runExtraExportPreset?.("html") },
       { label: "EPUB 3 电子书 (.epub)", icon: "#i-export", run: () => UI.runExtraExportPreset?.("epub") },
       { label: "SVG 矢量图 (.svg)", icon: "#i-export", run: () => UI.runExtraExportPreset?.("svg") },
+      { label: "LaTeX 源文件 (.tex)", icon: "#i-text", run: () => UI.runLatexExportFlow?.() },
     ]);
     attachSplit($id("btn-to-pdf-from-files"), () => [
       { label: "批量文件转 PDF（Office/图片等默认流程）…", icon: "#i-merge", run: () => $id("btn-to-pdf-from-files")?.click() },
@@ -5346,6 +5365,8 @@ function pickRegion(opts = {}) {
       { label: "网页 URL 转 PDF…", icon: "#i-export", run: () => UI.convertPresets?.htmlTxt("url") },
       { label: "本地 HTML 文件转 PDF…", icon: "#i-export", run: () => UI.convertPresets?.htmlTxt("html") },
       { label: "本地 TXT 文本转 PDF…", icon: "#i-text", run: () => UI.convertPresets?.htmlTxt("txt") },
+      "-",
+      { label: "LaTeX 源码编译为 PDF（.tex）…", icon: "#i-text", run: () => UI.openLatexCompileDialog?.() },
     ]);
     attachSplit($id("btn-ofd-convert"), () => [
       { label: "OFD 文件 → PDF（选择 .ofd 文档）…", icon: "#i-bookmark", run: () => UI.convertPresets?.ofd("ofd_to_pdf") },

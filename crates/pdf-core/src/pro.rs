@@ -496,13 +496,72 @@ pub fn add_image_stamp(doc: &mut Document, page: u32, image_bytes: Vec<u8>, rect
     let mut res = resolve_resources(doc, id).unwrap_or_default();
     let mut xo = match res.get(b"XObject") {
         Ok(Object::Dictionary(d)) => d.clone(),
+        Ok(Object::Reference(r)) => match doc.get_object(*r) {
+            Ok(Object::Dictionary(d)) => d.clone(),
+            _ => Dictionary::new(),
+        },
         _ => Dictionary::new(),
     };
-    xo.set("ImStamp", Object::Reference(img_id));
+    let mut idx = 1u32;
+    let name = loop {
+        let cand = if idx == 1 { "ImStamp".to_string() } else { format!("ImStamp{idx}") };
+        if xo.get(cand.as_bytes()).is_err() { break cand; }
+        idx += 1;
+    };
+    xo.set(name.as_bytes(), Object::Reference(img_id));
     res.set("XObject", Object::Dictionary(xo));
     set_page_resources(doc, id, res);
     let [x, y, w, h] = rect;
-    let ops = format!("q\n{w} 0 0 {h} {x} {y} cm\n/ImStamp Do\nQ\n");
+    let ops = format!("q\n{w} 0 0 {h} {x} {y} cm\n/{name} Do\nQ\n");
+    doc.add_page_contents(id, ops.into_bytes())?;
+    Ok(())
+}
+
+/// Embed vector PDF operators (drawn in local [0..w, 0..h] points with Y up) as a Form XObject
+/// and place it at `rect` = [x, y, w, h] on `page` (1-based). Uses a fresh XObject name each time.
+pub fn add_vector_form_xobject(doc: &mut Document, page: u32, rect: [f32; 4], content: &[u8]) -> Result<()> {
+    let [x, y, w, h] = rect;
+    if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return Err(PdfError::msg("vector XObject rect must have positive finite width and height"));
+    }
+    if content.is_empty() {
+        return Err(PdfError::msg("vector XObject content stream is empty"));
+    }
+    let map = doc.get_pages();
+    let id = map
+        .get(&page)
+        .copied()
+        .ok_or_else(|| PdfError::msg(format!("page {page} not found")))?;
+    let stream = lopdf::Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Form",
+            "FormType" => 1,
+            "BBox" => vec![Object::Integer(0), Object::Integer(0), Object::Real(w as f64), Object::Real(h as f64)],
+            "Resources" => dictionary! {},
+        },
+        content.to_vec(),
+    );
+    let form_id = doc.add_object(stream);
+    let mut res = resolve_resources(doc, id).unwrap_or_default();
+    let mut xo = match res.get(b"XObject") {
+        Ok(Object::Dictionary(d)) => d.clone(),
+        Ok(Object::Reference(r)) => match doc.get_object(*r) {
+            Ok(Object::Dictionary(d)) => d.clone(),
+            _ => Dictionary::new(),
+        },
+        _ => Dictionary::new(),
+    };
+    let mut n = 1u32;
+    let name = loop {
+        let cand = format!("LxForm{n}");
+        if xo.get(cand.as_bytes()).is_err() { break cand; }
+        n += 1;
+    };
+    xo.set(name.as_bytes(), Object::Reference(form_id));
+    res.set("XObject", Object::Dictionary(xo));
+    set_page_resources(doc, id, res);
+    let ops = format!("q\n1 0 0 1 {x:.4} {y:.4} cm\n/{name} Do\nQ\n");
     doc.add_page_contents(id, ops.into_bytes())?;
     Ok(())
 }
@@ -1432,5 +1491,42 @@ mod replace_pages_tests {
         let b3 = make_doc(&["B1", "B2", "B3"]);
         let o3 = make_doc(&["O1", "O2"]);
         assert!(super::replace_pages(b3, o3, 2, 5, 1).is_err());
+    }
+}
+
+#[cfg(test)]
+mod image_stamp_tests {
+    #[test]
+    fn image_stamps_preserve_indirect_xobject_dict_and_unique_names() {
+        use lopdf::{dictionary, Object, Stream};
+        let mut doc = lopdf::Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        // Pre-existing indirect XObject dict containing an image Form placeholder
+        let existing_id = doc.add_object(Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()] }, b"q Q".to_vec()));
+        let xo_id = doc.add_object(dictionary! { "ExistingForm" => Object::Reference(existing_id) });
+        let contents_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let pid = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()], "Contents" => Object::Reference(contents_id),
+            "Resources" => dictionary! { "XObject" => Object::Reference(xo_id) },
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(pid)], "Count" => 1 }));
+        let cat_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) });
+        doc.trailer.set("Root", Object::Reference(cat_id));
+
+        let mut png_buf = std::io::Cursor::new(Vec::new());
+        let img = image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]));
+        image::DynamicImage::ImageRgb8(img).write_to(&mut png_buf, image::ImageFormat::Png).unwrap();
+        let png = png_buf.into_inner();
+
+        crate::pro::add_image_stamp(&mut doc, 1, png.clone(), [10.0, 10.0, 50.0, 50.0]).unwrap();
+        crate::pro::add_image_stamp(&mut doc, 1, png, [100.0, 100.0, 50.0, 50.0]).unwrap();
+
+        let pd = doc.get_object(pid).unwrap().as_dict().unwrap();
+        let res = pd.get(b"Resources").unwrap().as_dict().unwrap();
+        let xo = res.get(b"XObject").unwrap().as_dict().unwrap();
+        assert!(xo.get(b"ExistingForm").is_ok(), "pre-existing indirect XObject entry lost");
+        assert!(xo.get(b"ImStamp").is_ok() && xo.get(b"ImStamp2").is_ok(), "stamps must get distinct names");
+        assert_ne!(xo.get(b"ImStamp").unwrap().as_reference().unwrap(), xo.get(b"ImStamp2").unwrap().as_reference().unwrap());
     }
 }

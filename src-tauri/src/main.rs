@@ -21,6 +21,7 @@ mod cng_sign;
 mod js_sandbox;
 mod obj_edit;
 mod pdf_assoc;
+mod latex_tools;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use pdf_core::annotate::Annotation;
@@ -2748,6 +2749,14 @@ fn main() {
             pdf_pades_sign,
             pdf_linearize_save,
             pdf_doc_timestamp,
+            latex_tools::latex_toolchain_status,
+            latex_tools::pdf_latex_compile,
+            latex_tools::pdf_latex_synctex_inverse,
+            latex_tools::pdf_latex_synctex_forward,
+            latex_tools::pdf_insert_latex_shapes,
+            latex_tools::pdf_export_latex,
+            latex_tools::pdf_latex_write_source,
+            latex_tools::pdf_import_formula_source,
             pdf_ltv_archive,
             pdf_list_store_certs,
             pdf_gen_self_signed_cert,
