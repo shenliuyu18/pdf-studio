@@ -49,7 +49,7 @@ export function initProSignTools(ctx) {
 
   function buildSignBody(body) {
     body.innerHTML = "";
-    const note = el("div", "psm-note", "使用 Windows CNG 原生私钥（证书库 MY 证书或 PFX 文件）执行 PAdES B-B 增量签名：嵌入 ETSI.CAdES.detached CMS 签名、DocMDP 权限声明与中文可见外观流，绝不改写原文前缀字节。PFX 密码仅用于本次签名，不保存、不写入磁盘。当前内置签名器支持 RSA 私钥证书（ECDSA 证书请使用外部签名工具）。");
+    const note = el("div", "psm-note", "使用 Windows CNG 原生私钥（证书库 MY 证书或 PFX 文件）执行 PAdES B-B 增量签名：嵌入 ETSI.CAdES.detached CMS 签名、DocMDP 权限声明与中文可见外观流，绝不改写原文前缀字节。填写 RFC 3161 时间戳服务器（TSA）地址可将签名升级为 PAdES B-T（嵌入可信时间戳属性），并可归档 LTV /DSS 验证材料。PFX 密码仅用于本次签名，不保存、不写入磁盘。当前内置签名器支持 RSA 私钥证书（ECDSA 证书请使用外部签名工具）。");
     body.appendChild(note);
 
     const grid = el("div", "psm-grid");
@@ -135,6 +135,21 @@ export function initProSignTools(ctx) {
     }
     fMdp.appendChild(selMdp);
 
+    const fTsa = mkField("RFC 3161 可信时间戳服务器 TSA（可选，填写后升级为 PAdES B-T）", true);
+    const tsaLine = el("div", "psm-inline");
+    const inTsa = el("input"); inTsa.type = "text"; inTsa.id = "ps-tsa-url"; inTsa.placeholder = "留空则不附加时间戳；如 http://timestamp.digicert.com 或自建 RFC 3161 TSA";
+    try { inTsa.value = localStorage.getItem("pdfstudio.pades.tsaUrl") || ""; } catch {}
+    const dl = el("datalist"); dl.id = "ps-tsa-presets";
+    for (const u of ["http://timestamp.digicert.com", "http://timestamp.sectigo.com"]) { const op = el("option"); op.value = u; dl.appendChild(op); }
+    inTsa.setAttribute("list", "ps-tsa-presets");
+    tsaLine.appendChild(inTsa); fTsa.appendChild(tsaLine); fTsa.appendChild(dl);
+
+    const fLtv = mkField("长期验证（LTV）归档", true);
+    const ltvLine = el("label", "psm-inline"); ltvLine.style.display = "flex"; ltvLine.style.gap = "8px"; ltvLine.style.alignItems = "center"; ltvLine.style.fontWeight = "normal";
+    const inLtv = el("input"); inLtv.type = "checkbox"; inLtv.id = "ps-ltv-archive";
+    ltvLine.appendChild(inLtv); ltvLine.appendChild(document.createTextNode("签名后增量归档证书链与 CRL 到 /DSS（不改动已签名字节）"));
+    fLtv.appendChild(ltvLine);
+
     const rectWrap = mkField("可见签名外观位置", true);
     const rLine = el("div", "psm-inline");
     const lblRect = el("span"); lblRect.id = "ps-rect-label"; lblRect.style.fontSize = "12px"; lblRect.style.flex = "1";
@@ -199,14 +214,18 @@ export function initProSignTools(ctx) {
         page: Number(inPage.value || signPage || 1),
         rect: signRect,
         docMdpP: Number(selMdp.value || 2),
+        tsaUrl: inTsa.value.trim() || null,
+        ltvArchive: inLtv.checked,
       };
+      try { localStorage.setItem("pdfstudio.pades.tsaUrl", inTsa.value.trim()); } catch {}
+      const tsaUrlUsed = !!inTsa.value.trim();
       try {
-        setStatus("正在使用证书私钥执行 PAdES 增量签名…");
+        setStatus(tsaUrlUsed ? "正在使用证书私钥签名并向 TSA 申请 RFC 3161 可信时间戳…" : "正在使用证书私钥执行 PAdES 增量签名…");
         const res = await invoke("pdf_pades_sign", { docId: S.docId, savePath, req });
         if (typeof refreshBytes === "function") await refreshBytes(res.base64);
         if (typeof markDirty === "function") markDirty(false);
         signModalRefs.m.classList.add("hidden");
-        setStatus(`PAdES 数字签名完成并保存：${res.signerCn} → ${savePath.split(/[\\/]/).pop()}（共 ${res.pageCount} 页）`);
+        setStatus(`PAdES 数字签名完成并保存：${res.signerCn} → ${savePath.split(/[\\/]/).pop()}（共 ${res.pageCount} 页）${tsaUrlUsed ? "（PAdES B-T，含 RFC 3161 可信时间戳）" : ""}`);
         UI.showInfoBar?.(`文档已完成 PAdES 数字签名并保存至 ${savePath.split(/[\\/]/).pop()}。保护提示：含签名文档保存时会默认原样保留签名或提示签名失效风险。`, { kind: "info", actionLabel: "立即验签", onAction: () => openVerifyDialog() });
       } catch (e) {
         setStatus("PAdES 签名失败：" + e);
@@ -276,9 +295,13 @@ export function initProSignTools(ctx) {
       } catch (e) { setStatus("外部文件验签失败：" + e); }
     });
     bPick.id = "pv-pick-file";
+    const bTs = btn("添加文档时间戳…", "", () => openDocTimestampDialog());
+    bTs.id = "pv-doc-timestamp";
+    const bLtv = btn("归档 LTV 材料…", "", () => runLtvArchiveFlow());
+    bLtv.id = "pv-ltv-archive";
     const bClose = btn("关闭", "", () => { $("pades-verify-modal").classList.add("hidden"); });
     bClose.id = "pv-close";
-    bar.appendChild(bReload); bar.appendChild(bPick); bar.appendChild(bClose);
+    bar.appendChild(bReload); bar.appendChild(bPick); bar.appendChild(bTs); bar.appendChild(bLtv); bar.appendChild(bClose);
     body.appendChild(bar);
     const sum = el("div", "psm-note"); sum.id = "pv-summary"; sum.textContent = "正在读取签名信息…";
     body.appendChild(sum);
@@ -301,17 +324,24 @@ export function initProSignTools(ctx) {
     for (const s of items) {
       const card = el("div", `pv-item ${s.overallValid ? "" : "invalid"}`.trim());
       const top = el("div", "pv-item-top");
-      top.appendChild(el("span", "", `签名 #${(s.index || 0) + 1}：${s.subjectCn || s.signerName || "未命名签署者"}`));
-      top.appendChild(el("span", "pv-badge", s.overallValid ? "密码学校验通过" : "校验失败/摘要已变化"));
+      const isDts = !!(s.isDocTimestamp || s.is_doc_timestamp);
+      const hasTs = !!(s.hasTimestamp || s.has_timestamp);
+      const tsValid = !!(s.timestampValid || s.timestamp_valid);
+      top.appendChild(el("span", "", isDts ? `文档时间戳 #${(s.index || 0) + 1}：${s.subjectCn || "TSA"}` : `签名 #${(s.index || 0) + 1}：${s.subjectCn || s.signerName || "未命名签署者"}`));
+      const badgeText = s.overallValid ? (isDts ? "文档时间戳有效" : (hasTs && tsValid ? "签名与时间戳均通过" : "密码学校验通过")) : "校验失败/摘要已变化";
+      top.appendChild(el("span", "pv-badge", badgeText));
       card.appendChild(top);
       const kv = el("div", "pv-kv");
       const lines = [
         `字段名：${s.fieldName || "-"}    外观名称：${s.signerName || "-"}    原因：${s.reason || "-"}`,
-        `签名时间：${s.signingTime || "-"}    SubFilter：${s.sub_filter || s.subFilter || "-"}`,
+        `签名时间：${s.signingTime || "-"}    SubFilter：${s.sub_filter || s.subFilter || "-"}    签名级别：${isDts ? "RFC 3161 文档时间戳 (/ETSI.RFC3161)" : (hasTs && tsValid ? "PAdES B-T（含可信时间戳）" : "PAdES B-B")}`,
         `ByteRange 合法：${s.byteRangeValid ? "是" : "否"}    内容摘要一致：${s.digestMatches ? "是" : "否"}    RSA 签名数学有效：${s.signatureMathValid ? "是" : "否"}    SCV2 证书绑定一致：${s.certBindingValid ? "是" : "否"}`,
         `文件大小：${s.fileSize} 字节    最后一个签名区间之后的字节数：${s.bytesAfterLastSignedRange}（含后续增量更新：${s.hasIncrementalChangesAfterSign ? "是" : "否/仅末尾填充"}）`,
         `签名者证书 SHA-256：${s.certSha256Hex}`,
       ];
+      if (hasTs) {
+        lines.push(`可信时间戳状态：${tsValid ? "验证通过" : "验证失败"}    可信时间：${s.timestampTime || s.timestamp_time || "-"}    颁发机构 (TSA)：${s.timestampAuthority || s.timestamp_authority || "-"}`);
+      }
       for (const l of lines) { kv.appendChild(el("div", "", l)); }
       card.appendChild(kv);
       box.appendChild(card);
@@ -331,6 +361,66 @@ export function initProSignTools(ctx) {
       }
     }
   }
+
+  async function openDocTimestampDialog() {
+    if (!S.docId) { setStatus("请先打开 PDF 文档"); return; }
+    const { m: tm, body: tb } = makeModal("pades-docts-modal", "", "添加可信文档时间戳（RFC 3161 / ETSI.RFC3161）");
+    tb.innerHTML = "";
+    tb.appendChild(el("div", "psm-note", "对当前文档全部 ByteRange 字节向 TSA 请求 RFC 3161 时间戳令牌并以 /Type /Sig（SubFilter /ETSI.RFC3161）增量写入。文档时间戳可证明文档在该时刻已存在且此后未被篡改，常用于在签名后追加第三方权威时间。"));
+    const grid = el("div", "psm-grid");
+    const fw = el("div", "psm-field span2");
+    fw.appendChild(el("label", "", "RFC 3161 TSA 服务器 URL"));
+    const inUrl = el("input"); inUrl.type = "text"; inUrl.id = "ptsa-url"; inUrl.placeholder = "例如 http://timestamp.digicert.com";
+    try { inUrl.value = localStorage.getItem("pdfstudio.pades.tsaUrl") || ""; } catch {}
+    fw.appendChild(inUrl);
+    const lw = el("div", "psm-field span2");
+    const ll = el("label", "psm-inline"); ll.style.display = "flex"; ll.style.gap = "8px"; ll.style.fontWeight = "normal";
+    const cb = el("input"); cb.type = "checkbox"; cb.id = "ptsa-ltv"; cb.checked = true;
+    ll.appendChild(cb); ll.appendChild(document.createTextNode("同时归档 LTV 验证材料（/DSS 证书与 CRL 增量）"));
+    lw.appendChild(ll);
+    grid.appendChild(fw); grid.appendChild(lw);
+    tb.appendChild(grid);
+    const act = el("div", "psm-actions");
+    const bc = btn("取消", "", () => tm.classList.add("hidden")); bc.id = "ptsa-cancel";
+    const br = btn("申请时间戳并保存…", "primary", async () => {
+      const url = inUrl.value.trim();
+      if (!url) { setStatus("请填写 RFC 3161 TSA 服务器地址"); return; }
+      const stem = (S.filePath || "document").split(/[\\/]/).pop().replace(/\.pdf$/i, "");
+      const savePath = await saveDialog({ defaultPath: `${stem}_文档时间戳.pdf`, filters: [{ name: "PDF 文档", extensions: ["pdf"] }] });
+      if (!savePath) return;
+      try { localStorage.setItem("pdfstudio.pades.tsaUrl", url); } catch {}
+      try {
+        setStatus("正在向 TSA 请求文档时间戳令牌并增量写入 PDF…");
+        const res = await invoke("pdf_doc_timestamp", { docId: S.docId, savePath, tsaUrl: url, ltvArchive: cb.checked });
+        if (typeof refreshBytes === "function") await refreshBytes(res.base64);
+        if (typeof markDirty === "function") markDirty(false);
+        tm.classList.add("hidden");
+        setStatus(`文档时间戳（RFC 3161）添加完成：${res.tsaSubjectCn} · ${res.genTimeText} → ${savePath.split(/[\\/]/).pop()}`);
+        UI.showInfoBar?.("已添加权威文档时间戳并保存，可通过签名验证查看时间戳详情。", { kind: "info", actionLabel: "立即验签", onAction: () => openVerifyDialog() });
+      } catch (e) { setStatus("添加文档时间戳失败：" + e); }
+    });
+    br.id = "ptsa-run";
+    act.appendChild(bc); act.appendChild(br);
+    tb.appendChild(act);
+    tm.classList.remove("hidden");
+  }
+
+  async function runLtvArchiveFlow() {
+    if (!S.docId) { setStatus("请先打开 PDF 文档"); return; }
+    const stem = (S.filePath || "document").split(/[\\/]/).pop().replace(/\.pdf$/i, "");
+    const savePath = await saveDialog({ defaultPath: `${stem}_LTV归档.pdf`, filters: [{ name: "PDF 文档", extensions: ["pdf"] }] });
+    if (!savePath) return;
+    try {
+      setStatus("正在从签名与时间戳 CMS 提取证书并抓取 CRL 归档至 /DSS…");
+      const res = await invoke("pdf_ltv_archive", { docId: S.docId, savePath });
+      if (typeof refreshBytes === "function") await refreshBytes(res.base64);
+      if (typeof markDirty === "function") markDirty(false);
+      setStatus(`LTV 长期验证材料归档完成：${res.certsArchived} 份证书、${res.crlsArchived} 份 CRL → ${savePath.split(/[\\/]/).pop()}`);
+    } catch (e) { setStatus("LTV 材料归档失败：" + e); }
+  }
+
+  UI.openDocTimestampDialog = openDocTimestampDialog;
+  UI.runLtvArchiveFlow = runLtvArchiveFlow;
 
   // ------------------------------------------------------------ JS Sandbox console & script browser
   let lastJsResult = null;

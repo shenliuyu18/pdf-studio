@@ -51,8 +51,8 @@ pub fn run_cli_task(raw: &[String]) -> Result<serde_json::Value, String> {
     if cmd.is_empty() || cmd == "help" || cmd == "--help" || cmd == "-h" {
         return Ok(serde_json::json!({
             "ok": true,
-            "help": "pdf-studio.exe --cli <merge|extract|optimize|reverse> -o <out.pdf> [input...] [--pages 1,3-5]",
-            "commands": ["merge", "extract", "optimize", "reverse"]
+            "help": "pdf-studio.exe --cli <merge|extract|optimize|reverse|linearize> -o <out.pdf> [input...] [--pages 1,3-5]",
+            "commands": ["merge", "extract", "optimize", "reverse", "linearize"]
         }));
     }
     let out = out_path.ok_or_else(|| "缺少 -o 输出路径（如 --cli merge -o out.pdf a.pdf b.pdf）".to_string())?;
@@ -96,7 +96,16 @@ pub fn run_cli_task(raw: &[String]) -> Result<serde_json::Value, String> {
             write_output(&out, &out_bytes)?;
             return Ok(serde_json::json!({ "ok": true, "command": cmd, "pages": n, "bytes": out_bytes.len(), "output": out }));
         }
-        other => return Err(format!("不支持的 CLI 子命令「{other}」（支持 merge/extract/optimize/reverse）")),
+        "linearize" => {
+            if inputs.len() != 1 { return Err("linearize 需要 1 个输入 PDF".into()); }
+            let raw_b = std::fs::read(&inputs[0]).map_err(|e| format!("读取失败: {e}"))?;
+            let doc = pdf_core::load(&raw_b).map_err(|e| format!("解析失败: {e}"))?;
+            let n = doc.get_pages().len();
+            out_bytes = pdf_core::linearize::linearize_pdf_bytes(&raw_b).map_err(|e| format!("线性化失败: {e}"))?;
+            write_output(&out, &out_bytes)?;
+            return Ok(serde_json::json!({ "ok": true, "command": "linearize", "pages": n, "bytes": out_bytes.len(), "linearized": true, "output": out }));
+        }
+        other => return Err(format!("不支持的 CLI 子命令「{other}」（支持 merge/extract/optimize/reverse/linearize）")),
     }
 }
 

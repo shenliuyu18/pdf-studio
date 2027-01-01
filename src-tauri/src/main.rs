@@ -2038,6 +2038,102 @@ async fn pdf_pades_sign(state: State<'_, AppState>, doc_id: u64, save_path: Opti
     Ok(PadesSignCommandResult { base64: b64, output_path: out_path_str, page_count, signer_cn, thumbprint })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinearizeSaveResult {
+    output_path: String,
+    page_count: usize,
+    original_size: usize,
+    output_size: usize,
+}
+
+#[tauri::command]
+async fn pdf_linearize_save(state: State<'_, AppState>, doc_id: u64, save_path: String) -> Result<LinearizeSaveResult, String> {
+    if save_path.trim().is_empty() { return Err("缺少输出文件路径".into()); }
+    let raw = doc_bytes(&state, doc_id)?;
+    let orig_len = raw.len();
+    let out_bytes = tauri::async_runtime::spawn_blocking(move || {
+        pdf_core::linearize::linearize_pdf_bytes(&raw).map_err(|e| format!("线性化失败: {e}"))
+    }).await.map_err(|e| format!("线性化工作线程错误: {e}"))??;
+    let doc = pdf_core::load(&out_bytes).map_err(|e| e.to_string())?;
+    let page_count = doc.get_pages().len();
+    if let Some(parent) = std::path::Path::new(&save_path).parent() {
+        if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    }
+    std::fs::write(&save_path, &out_bytes).map_err(|e| format!("写入线性化文件失败: {e}"))?;
+    Ok(LinearizeSaveResult { output_path: save_path, page_count, original_size: orig_len, output_size: out_bytes.len() })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LtvArchiveCommandResult {
+    base64: String,
+    output_path: String,
+    certs_archived: usize,
+    crls_archived: usize,
+}
+
+#[tauri::command]
+async fn pdf_ltv_archive(state: State<'_, AppState>, doc_id: u64, save_path: Option<String>) -> Result<LtvArchiveCommandResult, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let (out_bytes, n_certs, n_crls) = tauri::async_runtime::spawn_blocking(move || -> Result<(Vec<u8>, usize, usize), String> {
+        pdf_core::tsa::add_ltv_dss_incremental(&raw, &[], &[], true)
+    }).await.map_err(|e| format!("LTV 归档工作线程错误: {e}"))??;
+
+    let out_path_str = save_path.unwrap_or_default();
+    if !out_path_str.is_empty() {
+        if let Some(parent) = std::path::Path::new(&out_path_str).parent() {
+            if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+        }
+        std::fs::write(&out_path_str, &out_bytes).map_err(|e| format!("保存 LTV 归档 PDF 失败: {e}"))?;
+    }
+    let b64 = commit_bytes_return(&state, doc_id, out_bytes)?;
+    Ok(LtvArchiveCommandResult { base64: b64, output_path: out_path_str, certs_archived: n_certs, crls_archived: n_crls })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocTimestampCommandResult {
+    base64: String,
+    output_path: String,
+    page_count: usize,
+    tsa_subject_cn: String,
+    gen_time_text: String,
+    serial_hex: String,
+}
+
+#[tauri::command]
+async fn pdf_doc_timestamp(state: State<'_, AppState>, doc_id: u64, save_path: Option<String>, tsa_url: String, ltv_archive: Option<bool>) -> Result<DocTimestampCommandResult, String> {
+    let tsa_trim = tsa_url.trim().to_string();
+    if tsa_trim.is_empty() { return Err("请填写 RFC 3161 TSA 服务器地址".into()); }
+    let raw = doc_bytes(&state, doc_id)?;
+    let do_ltv = ltv_archive.unwrap_or(true);
+    let (out_bytes, tv) = tauri::async_runtime::spawn_blocking(move || -> Result<(Vec<u8>, pdf_core::tsa::TimestampVerify), String> {
+        let mut base = raw;
+        if do_ltv {
+            let (b, _nc, _nr) = pdf_core::tsa::add_ltv_dss_incremental(&base, &[], &[], true)?;
+            base = b;
+        }
+        pdf_core::tsa::add_doc_timestamp_incremental(&base, |region| {
+            pdf_core::tsa::fetch_timestamp_token_for_data(&tsa_trim, region, 15_000)
+        })
+    }).await.map_err(|e| format!("文档时间戳工作线程错误: {e}"))??;
+
+    let out_path_str = save_path.unwrap_or_default();
+    if !out_path_str.is_empty() {
+        if let Some(parent) = std::path::Path::new(&out_path_str).parent() {
+            if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+        }
+        std::fs::write(&out_path_str, &out_bytes).map_err(|e| format!("保存文档时间戳 PDF 失败: {e}"))?;
+    }
+    let page_count = pdf_core::load(&out_bytes).map_err(|e| e.to_string())?.get_pages().len();
+    let b64 = commit_bytes_return(&state, doc_id, out_bytes)?;
+    Ok(DocTimestampCommandResult {
+        base64: b64, output_path: out_path_str, page_count,
+        tsa_subject_cn: tv.tsa_subject_cn, gen_time_text: tv.gen_time_text, serial_hex: tv.serial_hex,
+    })
+}
+
 #[tauri::command]
 fn pdf_list_store_certs() -> Result<Vec<cng_sign::StoreCertInfo>, String> {
     cng_sign::list_my_store_certs()
@@ -2630,6 +2726,9 @@ fn main() {
             ofd_convert_cmd,
             open_ofd_as_pdf,
             pdf_pades_sign,
+            pdf_linearize_save,
+            pdf_doc_timestamp,
+            pdf_ltv_archive,
             pdf_list_store_certs,
             pdf_gen_self_signed_cert,
             pdf_pades_verify,
@@ -3263,7 +3362,7 @@ mod tests {
         let req = cng_sign::PadesSignRequest {
             source: "pfx".into(), pfx_path: Some(pfx_path.to_string_lossy().into_owned()), password: Some("CngTest#2026".into()),
             thumbprint: None, signer_name: Some("CNG 测试签署者".into()), reason: None, location: None, contact: None,
-            page: Some(1), rect: None, doc_mdp_p: Some(2),
+            page: Some(1), rect: None, doc_mdp_p: Some(2), tsa_url: None, ltv_archive: None,
         };
         let sign_res = cng_sign::sign_pdf_with_cng(&orig, &req);
 

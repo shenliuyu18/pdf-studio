@@ -127,13 +127,14 @@ export function initM13Tools(ctx) {
     } catch (e) { setStatus("导出失败: " + e); return 0; }
   }
 
-  async function runExtraExportFlow() {
+  async function runExtraExportFlow(presetFormatArg) {
+    const presetFormat = typeof presetFormatArg === "string" ? presetFormatArg : "";
     if (!needDoc()) return;
     const v = await openModal({
       title: "导出为其他格式（HTML / RTF / EPUB / SVG）",
       fields: [
         {
-          key: "format", label: "目标格式", type: "select", value: "html", span: 2,
+          key: "format", label: "目标格式", type: "select", value: FMT_META[presetFormat] ? presetFormat : "html", span: 2,
           options: [
             { value: "html", label: "HTML 网页 (.html) — 流式段落与标题结构" },
             { value: "rtf", label: "RTF 富文本 (.rtf) — Word 可直接打开编辑" },
@@ -155,6 +156,7 @@ export function initM13Tools(ctx) {
   }
 
   document.getElementById("btn-export-extra")?.addEventListener("click", () => { runExtraExportFlow(); });
+  UI.runExtraExportPreset = (fmt) => runExtraExportFlow(fmt);
 
   // ---- 3. Clipboard image -> new PDF document ----
   async function blobToBase64(blob) {

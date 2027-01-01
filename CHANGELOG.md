@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 ### Added
+- **RFC 3161 TSA 可信时间戳、PAdES B-T 与 LTV 归档**：新增纯 Rust `pdf-core::tsa`（HTTP 走纯 TcpStream 支持 Content-Length 与 chunked 响应、防重放 nonce 与 messageImprint 校验，Windows 下 https:// 走系统 WinHTTP TLS）。PAdES 签名弹窗新增可选 TSA 地址（持久化记忆）与 LTV 复选框，在原 `/Contents` 固定槽位内把 RFC 3161 时间戳令牌嵌入 `id-signature-time-stamp` 未签属性，将签名升级为 PAdES B-T 且不改变原 `/ByteRange` 字节。新增文档时间戳（`/SubFilter /ETSI.RFC3161`）命令 `pdf_doc_timestamp` 与独立 `/DSS` 归档命令 `pdf_ltv_archive`（归档签名/TSA 证书与 CDP CRL），验签面板展示 B-T 级别、时间戳验证状态与文档时间戳卡片；通过真实 OpenSSL 3.5.7 TSA（`openssl ts -verify`）与 `openssl cms -verify -binary` 外部交叉验证。
+- **Fast Web View 线性化（Web 优化）**：自研纯 Rust ISO 32000-1 附录 F 线性化器（两段经典 xref、首屏 xref 提前、FlateDecode 主提示流含页偏移与共享对象提示表，支持重排已线性化 PDF）；「另存为」后台页新增 Web 优化卡片与按钮、`btn-save-as` 分裂菜单加入口（`pdf_linearize_save`），无头 CLI 同步新增 `--cli linearize -o out.pdf in.pdf`；输出经 qpdf `--check`/`--check-linearization`、poppler `pdfinfo`（`Optimized: yes`）与 PyMuPDF（`is_fast_webaccess` 且 `is_repaired=false`）外部验证。
 - **独立无头命令行批处理（`--cli`）**：在 `main` 启动最初阶段（单实例锁与 Tauri 窗口之前）拦截 `--cli`，支持 `merge`、`extract --pages`、`optimize`（流压缩与无用对象清理）、`reverse` 四个子命令及 `-o`/`--out` 输出参数，直接返回 JSON 结果与退出码（0 成功 / 2 失败），无窗口弹出且不受运行中 GUI 实例影响，也可用 Rust 单测直接测试纯任务函数。
 - **热文件夹自动批处理**：「页面」页新增「导入批处理」组「热文件夹」，后台线程以稳定大小检测（文件连续两轮不变才处理）自动处理新放入目录的 PDF，支持无损压缩整理、PDF/A-2b 预处理与页序逆序，结果写入独立「PDFStudio输出」子目录避免重复监视循环；前端面板显示实时计数与处理记录、可随时启停（后台工作线程采用可中断睡眠保证停止时快速回收）。
 - **表单域自动识别**：「表单」页新增「自动表单」组「识别表单」，从页面文本运行中检测连续下划线（`_` / 全角 `＿`）填空位并匹配同一行左侧标签，自动排除已有表单域重叠位置；弹窗展示候选列表支持逐项勾选，确认后在单个后端事务中批量创建真实 AcroForm 文本域（字段名自动去重、标签写入 `/TU` 提示），一次提交一次撤销（`pdf_detect_form_fields` / `pdf_create_detected_form_fields`）。
@@ -26,6 +28,7 @@
 
 - **调试桥补充非交互文档打开与批注 CSV 导出接口（供安装版非 mock 验收）**：`window.__pdfStudioDebug` 新增 `docTabs`（含 `openPathInTab(path)` 程序化路径打开新标签）与 `exportAnnotsCsv(savePath)`（支持可选显式保存路径，传字符串时跳过系统另存为对话框），便于安装版真实后端端到端测试无人工干预执行
 ### Fixed
+- **增量签名交叉引用表条目 20 字节规范**：修复 `sign_pdf_incremental` 把增量 xref 条目写成 21 字节（`n \r\n` 多一个空格）导致 qpdf 报 `invalid xref entry`/`file is damaged` 并由阅读器重建 xref 的问题；签名、B-T 时间戳、`/DSS` 与文档时间戳增量段统一写严格 20 字节条目（`n\r\n`），外部 `qpdf --check` 0 警告、PyMuPDF 无修复打开。
 - **内联 Filespec 附件识别**：修复部分 PDF（如 MuPDF 生成文件）在 `/Names/EmbeddedFiles` 名称树中直接内嵌 Filespec 字典而非间接引用时，附件列表、提取、删除与文档审查计数漏读的问题；深度清理同步支持清除内联 `/Names` 字典下的 EmbeddedFiles 附件表。
 - **页面背景覆盖破坏字体资源**：修复内联或继承 `/Resources` 的页面设置背景时字体/XObject 资源被清空导致正文无法渲染、共享 ExtGState 互相覆盖、间接引用指向 `/Contents` 数组时产生嵌套数组的问题（改为页面私有资源克隆合并且每次分配未占用的 ExtGState 名称）。
 - **查找替换静默写入问号与换行丢失**：替换字符在原字体编码/CMap 中不存在时不再静默写成 `?`（预览与应用统一排除并在状态栏报告跳过数，手动文本编辑明确报错）；`'`/`"` 运算符改写保留原换行语义与字距参数；补齐间接 `/Font` 字典、ToUnicode `bfrange` 数组形式及 WinAnsi 高字节解码/编码支持。
@@ -36,6 +39,7 @@
 - **修复异步打开文档与切换标签并发时的旧结果回写（latest-wins）**：新增全局视图代次 `_docViewEpoch` 与标签切换序号 `switchSeq` 交叉失效机制，覆盖 `openPath`/`loadDocument`/`applyLoadedPdf`/`refreshBytes` 与标签切换异步节点，快速连开或连点切换（A→B→A）时过期结果直接丢弃，不再出现标题栏或状态栏残留上一标签文档信息
 
 ### Changed
+- **分裂按钮收纳低频变体与用户自定义快捷键**：「数字签名」组由 5 个平铺大按钮精简为「PAdES 签名」「签名验证」2 个分裂按钮（基础签署、可见签名、基础验签与时间戳/LTV 归档收入下拉，原按钮保留在 body 级隐藏收纳容器供命令面板与既有处理调用）；「转换」页「转 Word」「文件转 PDF」「OFD 互转」新增分裂下拉变体（Word 版式/流式与 RTF/HTML/EPUB/SVG 格式直达、网页/本地 HTML/TXT 指定类型、OFD 双向直达），同时加 `preset` 参数类型守卫避免 DOM 点击事件被误当预设参数。Backstage「选项」新增「自定义快捷键…」：24 项命令支持按键录制、Ctrl/Alt/F2–F12 校验、冲突检测、清除/单条恢复与全部恢复默认并持久化；仅对用户覆盖过的组合键启用捕获分发，未自定义时保留原生默认快捷键路径，避免与标签栏 Ctrl+T/Ctrl+W 重复触发。
 - **查找替换体验增强**：支持同一行内跨相邻同字体文本段匹配被拆开的连续短语，预览行展示命中上下文与 `<mark>` 高亮替代整行删除线，支持「修改条件」返回并保留上次查找/替换输入，允许纯空格作为查找内容。
 - **页码工具参数容错与标签细节**：页码范围改为按逗号/分号切分以支持 `1 - 3` 等带空格区间，非法或超界范围在弹窗内直接提示且保留输入；交叉合并弹窗不再显示可编辑的假文件名输入框；PageLabels 非 ASCII 前缀按 UTF-16BE 写入、前置罗马页数不超过总页数；补齐全局 Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销重做快捷键（输入框内不劫持）及 `openPathInTab` 显式新标签打开与普通界面打开路径去重区分。
 - **功能区信息架构与专业版式重排（对标专业 PDF 编辑器布局）**：统一全部多列小按钮栈顶对齐与 3 行节奏基线（消除 3 项/2 项栈混排错位），组名条增加 4px 底部留白并与右下角折叠箭头垂直同心；合并「页面」孤立组将「全部页面框」归入 3×2「页面管理」网格，「编辑」将分散的原位改字/文本编辑合并到同一「文字编辑」组、对象编辑归入「对象与图形」、书签管理改为并排双大按钮；「表单」20 个按钮整理为「表单模式」三大按钮、「表单域类型」严格 3×3 网格与「数据与校验」4×2 网格；「转换」将单页/全文 OCR 统一归入「文本与识别」并把文档对比归入「对比与自动化」；「保护」合并 5 个签署/验签大按钮为「数字签名」组并将英文组名中文化；「视图」将 4 种页面版式集中为同组大按钮；主页查找框支持宽屏弹性伸展；窄窗口折叠占位组按钮改为统一 58px 紧凑宽度，避免折叠占位自身横向溢出

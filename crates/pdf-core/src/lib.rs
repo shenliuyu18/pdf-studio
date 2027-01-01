@@ -36,6 +36,8 @@ pub mod openxml;
 pub mod form_auto;
 pub mod export_extra;
 pub mod pro_align;
+pub mod linearize;
+pub mod tsa;
 pub mod convert_v2;
 pub mod pades;
 pub mod pdfjs_extract;

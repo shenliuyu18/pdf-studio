@@ -30,6 +30,8 @@ import { initReflowView } from "./modules/reflowView.js";
 import { initProLinksInspect } from "./modules/proLinksInspect.js";
 import { initReadOutLoud } from "./modules/readOutLoud.js";
 import { initM13Tools } from "./modules/m13Tools.js";
+import { initCustomShortcuts } from "./modules/customShortcuts.js";
+import { initLinearizeWeb } from "./modules/linearizeWeb.js";
 import "./modules/uiMotionPolish.js";
 import "./styles/officePolish.css";
 
@@ -1913,6 +1915,12 @@ if (window.__pdfStudioDebug) {
 const ttsCtl = initReadOutLoud({ S, invoke, setStatus });
 UI.tts = ttsCtl;
 const m13Ctl = initM13Tools({ ...proPanelCtx, openResultAsNewDoc });
+initLinearizeWeb(proPanelCtx);
+initCustomShortcuts({
+  ...proPanelCtx,
+  openFile, doSave, openSaveAsBackstage, printDocument, undo, redo,
+  closeActiveTab: () => docTabsCtl?.closeTab?.(S.docId),
+});
 if (window.__pdfStudioDebug) {
   window.__pdfStudioDebug.tts = ttsCtl;
   window.__pdfStudioDebug.m13 = m13Ctl;
@@ -5238,6 +5246,8 @@ function pickRegion(opts = {}) {
     "-",
     { label: "导出文本 (.txt)…", icon: "#i-text", run: () => $id("btn-export-text")?.click() },
     { label: "PDF/A 归档预处理", icon: "#i-shield", run: () => $id("btn-pdfa")?.click() },
+    { label: "Web 优化线性化 PDF（Fast Web View）…", icon: "#i-optimize", run: () => UI.runLinearizeFlow?.() },
+    { label: "可信文档时间戳（RFC 3161）…", icon: "#i-verify", run: () => UI.openDocTimestampDialog?.() },
   ]);
 
   attachSplit($id("btn-print"), () => [
@@ -5265,6 +5275,55 @@ function pickRegion(opts = {}) {
     { label: "适合窗口宽度", icon: "#i-fit", run: () => $id("btn-fit")?.click() },
     { label: "整页适屏显示", icon: "#i-fitpage", run: () => $id("btn-view-fitpage-home")?.click() },
   ]);
+
+  // P2: fold low-frequency signature & conversion variants into split-button dropdowns.
+  {
+    const park = document.createElement("div");
+    park.id = "ribbon-split-park";
+    park.style.display = "none";
+    {
+      document.body.appendChild(park);
+      for (const id of ["btn-sign", "btn-visiblesign", "btn-verify"]) {
+        const b = $id(id); if (b) park.appendChild(b);
+      }
+    }
+    attachSplit($id("btn-pades-sign"), () => [
+      { label: "PAdES 数字签名（证书 / PFX，支持 TSA 时间戳）…", icon: "#i-sign", run: () => $id("btn-pades-sign")?.click() },
+      { label: "快速数字签署（基础签名）", icon: "#i-sign", kbd: UI.getShortcutLabel?.("sign-basic") || undefined, run: () => $id("btn-sign")?.click() },
+      { label: "添加可见签名（外观图章）…", icon: "#i-sign", kbd: UI.getShortcutLabel?.("visiblesign") || undefined, run: () => $id("btn-visiblesign")?.click() },
+      "-",
+      { label: "添加可信文档时间戳（RFC 3161）…", icon: "#i-verify", run: () => UI.openDocTimestampDialog?.() },
+      { label: "归档 LTV 验证材料（/DSS）…", icon: "#i-shield", run: () => UI.runLtvArchiveFlow?.() },
+    ]);
+    attachSplit($id("btn-pades-verify"), () => [
+      { label: "验证数字签名与可信时间戳（完整报告）…", icon: "#i-verify", run: () => $id("btn-pades-verify")?.click() },
+      { label: "基础签名完整性验签", icon: "#i-verify", run: () => $id("btn-verify")?.click() },
+    ]);
+
+    attachSplit($id("btn-pdf-to-docx"), () => [
+      { label: "Word (.docx) — 版式优先保留原页", icon: "#i-export", run: () => UI.convertPresets?.docx("layout") },
+      { label: "Word (.docx) — 流式重排连续段落", icon: "#i-text", run: () => UI.convertPresets?.docx("flow") },
+      "-",
+      { heading: "更多文档导出格式" },
+      { label: "RTF 富文本 (.rtf)", icon: "#i-export", run: () => UI.runExtraExportPreset?.("rtf") },
+      { label: "HTML 网页 (.html)", icon: "#i-export", run: () => UI.runExtraExportPreset?.("html") },
+      { label: "EPUB 3 电子书 (.epub)", icon: "#i-export", run: () => UI.runExtraExportPreset?.("epub") },
+      { label: "SVG 矢量图 (.svg)", icon: "#i-export", run: () => UI.runExtraExportPreset?.("svg") },
+    ]);
+    attachSplit($id("btn-to-pdf-from-files"), () => [
+      { label: "批量文件转 PDF（Office/图片等默认流程）…", icon: "#i-merge", run: () => $id("btn-to-pdf-from-files")?.click() },
+      "-",
+      { heading: "网页与纯文本转 PDF" },
+      { label: "网页 URL 转 PDF…", icon: "#i-export", run: () => UI.convertPresets?.htmlTxt("url") },
+      { label: "本地 HTML 文件转 PDF…", icon: "#i-export", run: () => UI.convertPresets?.htmlTxt("html") },
+      { label: "本地 TXT 文本转 PDF…", icon: "#i-text", run: () => UI.convertPresets?.htmlTxt("txt") },
+    ]);
+    attachSplit($id("btn-ofd-convert"), () => [
+      { label: "OFD 文件 → PDF（选择 .ofd 文档）…", icon: "#i-bookmark", run: () => UI.convertPresets?.ofd("ofd_to_pdf") },
+      { label: "当前 PDF 文档 → OFD（导出 .ofd）…", icon: "#i-bookmark", run: () => UI.convertPresets?.ofd("pdf_to_ofd") },
+    ]);
+    UI.attachSplitBtn = attachSplit;
+  }
 
   document.addEventListener("click", (e) => {
     if (!splitMenu.contains(e.target) && !(e.target.closest && e.target.closest(".rb-caret"))) closeSplitMenu();

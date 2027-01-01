@@ -333,6 +333,10 @@ pub struct PadesSignRequest {
     pub rect: Option<Vec<f32>>,
     #[serde(default)]
     pub doc_mdp_p: Option<i64>,
+    #[serde(default)]
+    pub tsa_url: Option<String>,
+    #[serde(default)]
+    pub ltv_archive: Option<bool>,
 }
 
 /// Perform PAdES signing using Windows CNG private key (handles kept in RAII scope until CMS signature complete).
@@ -358,7 +362,20 @@ pub fn sign_pdf_with_cng(pdf_bytes: &[u8], req: &PadesSignRequest) -> Result<(Ve
         field_name: String::new(),
     };
     let out = pdf_core::pades::sign_pdf_incremental(pdf_bytes, signer.cert_der(), &[], &opts, |digest| signer.sign_sha256_digest(digest))?;
-    Ok((out.pdf, StoreCertInfo {
+    let mut pdf = out.pdf;
+    let tsa_url = req.tsa_url.as_deref().map(str::trim).unwrap_or("");
+    if !tsa_url.is_empty() {
+        let (bt_pdf, tv) = pdf_core::tsa::embed_tst_into_cades_signature(&pdf, |sig_val| {
+            pdf_core::tsa::fetch_timestamp_token_for_data(tsa_url, sig_val, 15_000)
+        })?;
+        if !tv.valid { return Err("TSA 时间戳令牌嵌入后自验未通过".into()); }
+        pdf = bt_pdf;
+    }
+    if req.ltv_archive.unwrap_or(false) {
+        let (ltv_pdf, _nc, _nr) = pdf_core::tsa::add_ltv_dss_incremental(&pdf, std::slice::from_ref(&signer.cert_der().to_vec()), &[], true)?;
+        pdf = ltv_pdf;
+    }
+    Ok((pdf, StoreCertInfo {
         thumbprint_sha1: signer.thumbprint_sha1.clone(),
         subject_cn: signer.subject_cn.clone(),
         subject_full: signer.subject_full.clone(),
