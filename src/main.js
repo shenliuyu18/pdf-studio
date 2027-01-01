@@ -3600,6 +3600,20 @@ function renderDocInfoPanel() {
         });
       });
     });
+    const splitPark = document.getElementById("ribbon-split-park");
+    if (splitPark) {
+      const tabBtn = document.querySelector('.rtab[data-tab="protect"]');
+      const cat = tabBtn ? tabBtn.textContent.trim() : "保护";
+      splitPark.querySelectorAll("button.rbig, button.rsm").forEach((btn) => {
+        if (!btn.id || seen.has(btn.id)) return;
+        const label = btn.querySelector("span:not(.rb-caret)")?.textContent.trim() || btn.textContent.trim();
+        if (!label) return;
+        seen.add(btn.id);
+        const use = btn.querySelector("use");
+        const icon = use ? use.getAttribute("href") : "#i-cursor";
+        cmdIndex.push({ label, cat, icon, kw: KW[btn.id] || "", btn, run: () => { closeCmdPalette(); UI.closeBackstage(); btn.click(); } });
+      });
+    }
     // Tab navigation & backstage pages
     document.querySelectorAll(".rtab:not(.file)").forEach((t) => {
       const name = t.dataset.tab;
@@ -5077,6 +5091,14 @@ function pickRegion(opts = {}) {
           b.innerHTML = `<svg class="ic"><use href="${icon}"/></svg><span></span>`;
           b.querySelector("span").textContent = lbl;
           b.onclick = () => { orig.click(); setTimeout(buildSimplifiedStrip, 30); };
+          if (orig._splitBuildItems) {
+            b.classList.add("has-split");
+            const sc = document.createElement("span");
+            sc.className = "rb-caret";
+            sc.textContent = "▾";
+            sc.onclick = (ev) => { ev.stopPropagation(); ev.preventDefault(); openSplitMenu(b, orig._splitBuildItems()); };
+            b.appendChild(sc);
+          }
           simpStrip.appendChild(b);
         });
         simpStrip.insertAdjacentHTML("beforeend", '<span class="simp-sep"></span>');
@@ -5120,6 +5142,12 @@ function pickRegion(opts = {}) {
           const row = makeMenuRow(lbl, () => { orig.click(); setTimeout(buildSimplifiedStrip, 30); }, iconHref);
           row.classList.toggle("active", orig.classList.contains("active"));
           simpMenu.appendChild(row);
+          if (orig._splitBuildItems) {
+            for (const it of orig._splitBuildItems()) {
+              if (it === "-" || it.heading || !it.label) continue;
+              simpMenu.appendChild(makeMenuRow(`↳ ${it.label}`, () => { it.run(); setTimeout(buildSimplifiedStrip, 30); }, it.icon || iconHref, it.kbd));
+            }
+          }
         });
         simpMenu.classList.add("open");
         const r = gb.getBoundingClientRect();
@@ -5211,6 +5239,7 @@ function pickRegion(opts = {}) {
 
   const attachSplit = (btn, buildItems) => {
     if (!btn || btn.querySelector(".rb-caret")) return;
+    btn._splitBuildItems = buildItems;
     const c = document.createElement("span");
     c.className = "rb-caret";
     c.setAttribute("aria-hidden", "true");
@@ -5357,20 +5386,20 @@ function pickRegion(opts = {}) {
     menuOwner = null;
   };
 
-  const rowFor = (orig, onDone) => {
+  const rowFor = (orig, onDone, overrideRun, overrideLabel) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "menu-row";
     const use = orig.querySelector("use");
     const iconHref = use ? use.getAttribute("href") : "#i-ribbon";
-    const lbl = orig.querySelector("span:not(.rb-caret)")?.textContent.trim() || orig.textContent.trim();
+    const lbl = overrideLabel || orig.querySelector("span:not(.rb-caret)")?.textContent.trim() || orig.textContent.trim();
     b.innerHTML = `<span class="mi-ic"><svg class="ic"><use href="${iconHref}"/></svg></span><span class="mi-label"></span>`;
     b.querySelector(".mi-label").textContent = lbl;
-    if (orig.disabled) b.disabled = true;
+    if (!overrideRun && orig.disabled) b.disabled = true;
     b.onclick = (ev) => {
       ev.stopPropagation();
       closeMenu();
-      orig.click();
+      if (overrideRun) overrideRun(); else orig.click();
       setTimeout(onDone, 30);
     };
     return b;
@@ -5394,7 +5423,15 @@ function pickRegion(opts = {}) {
     const btns = [...g.querySelectorAll("button.rbig, button.rsm")].filter((b) =>
       !b.classList.contains("swatch") && !b.classList.contains("rg-launcher") && b.style.display !== "none"
     );
-    btns.forEach((orig) => menu.appendChild(rowFor(orig, () => { if (UI.fitRibbon) UI.fitRibbon(); })));
+    btns.forEach((orig) => {
+      menu.appendChild(rowFor(orig, () => { if (UI.fitRibbon) UI.fitRibbon(); }));
+      if (orig._splitBuildItems) {
+        for (const it of orig._splitBuildItems()) {
+          if (it === "-" || it.heading || !it.label) continue;
+          menu.appendChild(rowFor(orig, () => { if (UI.fitRibbon) UI.fitRibbon(); }, it.run, `↳ ${it.label}`));
+        }
+      }
+    });
     menu.classList.add("open");
     btn.classList.add("open");
     menuOwner = btn;
