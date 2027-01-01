@@ -443,9 +443,20 @@ export function initFormStudio(ctx) {
         }
       }
     };
-    const onUp = async (ev) => {
+    const cleanupDrag = () => {
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+    };
+    const onCancel = () => {
+      cleanupDrag();
+      el.style.left = `${origLeftCss}px`;
+      el.style.top = `${origTopCss}px`;
+      el.style.width = `${origWcss}px`;
+      el.style.height = `${origHcss}px`;
+    };
+    const onUp = async (ev) => {
+      cleanupDrag();
       if (!moved) return;
       const [bx, by] = o.viewport.convertToPdfPoint(0, 0);
       const [tx, ty] = o.viewport.convertToPdfPoint(ev.clientX - sx, ev.clientY - sy);
@@ -458,6 +469,7 @@ export function initFormStudio(ctx) {
     };
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onCancel, true);
   }
 
   async function patchField(id, patch, okMsg) {

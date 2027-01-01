@@ -3,7 +3,7 @@
 import "../styles/navPages.css";
 
 export function initViewModes(ctx) {
-  const { S, setStatus } = ctx;
+  const { S, setStatus, UI } = ctx;
   S._handMode = false;
   S._viewRot = 0;
   S._spread = false;
@@ -31,6 +31,7 @@ export function initViewModes(ctx) {
   if (vwInit) {
     vwInit.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      if (e.pointerType === "touch") return;
       if (!(S._handMode || spaceHeld)) return;
       // Do not block form inputs / interactive controls when hand tool on? Hand tool intentionally grabs everywhere except inputs.
       if (e.target.closest("input, textarea, select, button, .form-fill-layer")) return;
@@ -86,11 +87,12 @@ export function initViewModes(ctx) {
       }
     });
     document.getElementById("btn-view-rot")?.classList.toggle("active", deg !== 0);
+    try { updateRulers(); } catch {}
     const lbl = document.getElementById("btn-view-rot")?.querySelector("span");
     if (lbl) lbl.textContent = deg ? `旋转${deg}°` : "旋转视图";
   }
 
-  document.getElementById("viewer") && new MutationObserver(() => { if (S._viewRot) requestAnimationFrame(applyRotToWrappers); })
+  document.getElementById("viewer") && new MutationObserver(() => { requestAnimationFrame(applyRotToWrappers); })
     .observe(document.getElementById("viewer"), { childList: true });
 
   // Rulers + guides
@@ -129,11 +131,14 @@ export function initViewModes(ctx) {
     rulerTop.width = w; rulerTop.height = 20;
     rulerLeft.width = 20; rulerLeft.height = h;
     const scale = S.viewScale || 1;
+    const firstW = document.querySelector("#viewer .page-wrapper");
+    const pr = firstW ? firstW.getBoundingClientRect() : null;
+    const pageLeftLocal = pr ? pr.left - (wr.left + 20) : 28;
     const c2 = rulerTop.getContext("2d");
     c2.fillStyle = "#f4f5f7"; c2.fillRect(0, 0, w, 20);
     c2.fillStyle = "#555"; c2.font = "9px Segoe UI";
     for (let x = 0; x < w; x += 20) {
-      const docPt = (x + wrap.scrollLeft - 24) / scale;
+      const docPt = (x - pageLeftLocal) / scale;
       c2.fillRect(x, 13, 1, 7);
       if (x % 100 === 0) c2.fillText(Math.round(docPt).toString(), x + 2, 11);
     }
@@ -241,4 +246,5 @@ export function initViewModes(ctx) {
 
   // Expose for tests via read-only debug
   S._viewModesState = () => ({ hand: S._handMode, spread: S._spread, rot: S._viewRot, rulers: rulersOn, loupe: loupeOn });
+  UI.applyViewRotation = applyRotToWrappers;
 }

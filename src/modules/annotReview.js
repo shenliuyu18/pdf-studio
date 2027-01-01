@@ -256,6 +256,7 @@ export function initAnnotReview(ctx) {
   if (viewer) {
     viewer.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      if (S._pinchActive || S._pinchTouchBlock) return;
       const o = findObjAt(e);
       if (!o) return;
       if (S._newAnnotTool) {
@@ -330,6 +331,12 @@ export function initAnnotReview(ctx) {
     }
   });
 
+  window.addEventListener("pointercancel", () => {
+    if (!dragState) return;
+    dragState = null;
+    redrawAll();
+  });
+
   let toolStart = null;
   const isDragTool = (t) => ["underline", "strikeout", "squiggly", "ellipse", "arrow"].includes(t);
 
@@ -338,8 +345,18 @@ export function initAnnotReview(ctx) {
     if (isDragTool(S._newAnnotTool)) {
       toolStart = [px, py];
       draftRect = { page: o.pageNumber, rect: [px, py, 1, 1] };
-      const finish = (ev) => {
+      const cleanupFinish = () => {
         window.removeEventListener("pointerup", finish, true);
+        window.removeEventListener("pointercancel", cancelFinish, true);
+      };
+      const cancelFinish = () => {
+        cleanupFinish();
+        toolStart = null;
+        draftRect = null;
+        redrawAll();
+      };
+      const finish = (ev) => {
+        cleanupFinish();
         const [ex, ey] = pointFromEvent(ev, o);
         const st = toolStart || [px, py];
         toolStart = null;
@@ -358,6 +375,7 @@ export function initAnnotReview(ctx) {
         setMode(null);
       };
       window.addEventListener("pointerup", finish, true);
+      window.addEventListener("pointercancel", cancelFinish, true);
       return;
     }
     const tool = S._newAnnotTool;
