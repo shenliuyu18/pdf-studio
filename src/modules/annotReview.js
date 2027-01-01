@@ -450,16 +450,18 @@ export function initAnnotReview(ctx) {
   }, true);
 
   // ------------------------------------------------------------------ comments review panel
-  const filterState = { type: "all", state: "all", q: "" };
+  const filterState = { type: "all", state: "all", author: "all", q: "" };
   let lastFilterDocId = null;
   let filterBarEl = null;
   let lastTypeSig = "";
+  let lastAuthorSig = "";
 
   function cardTextOf(div) {
     return [...div.querySelectorAll(".ctext")].map((el) => el.textContent || "").join(" ").toLowerCase();
   }
 
   function cardMatches(div) {
+    if (filterState.author !== "all") return false;
     if (filterState.type !== "all" && (div.dataset.ftype || "") !== filterState.type) return false;
     const st = div.dataset.fstate || "";
     if (filterState.state === "none" && st) return false;
@@ -511,16 +513,40 @@ export function initAnnotReview(ctx) {
           <option value="已解决">已解决</option>
         </select>
       </div>
-      <div class="ar-f-row ar-f-q-row">
-        <input type="search" class="ar-f-q" placeholder="筛选批注内容…" aria-label="筛选批注内容" />
-        <button type="button" id="btn-annot-export-csv" class="ar-csv-btn" title="将批注导出为 CSV 表格（Excel 可直接打开；应用当前筛选）">导出 CSV</button>
+      <div class="ar-f-row">
+        <select class="ar-f-author" aria-label="按作者筛选批注"><option value="all">全部作者</option></select>
       </div>
-      <div class="ar-f-meta"><span class="ar-f-count"></span></div>`;
+      <div class="ar-f-row ar-f-q-row">
+        <input type="search" class="ar-f-q" placeholder="筛选批注内容、回复或作者…" aria-label="筛选批注内容" />
+      </div>
+      <div class="ar-f-meta">
+        <span class="ar-f-count"></span>
+        <button type="button" id="btn-annot-export-csv" class="ar-csv-btn" title="导出当前筛选结果为 CSV 表格">导出 CSV</button>
+        <button type="button" id="btn-annot-export-xlsx" class="ar-csv-btn" title="导出当前筛选结果为 Excel (.xlsx) 工作簿（含样式表头，Excel 直接打开不乱码）">导出 Excel</button>
+      </div>`;
     filterBarEl.querySelector(".ar-f-type").addEventListener("change", (e) => { filterState.type = e.target.value; applyFilterToCards(); });
     filterBarEl.querySelector(".ar-f-state").addEventListener("change", (e) => { filterState.state = e.target.value; applyFilterToCards(); });
+    filterBarEl.querySelector(".ar-f-author").addEventListener("change", (e) => { filterState.author = e.target.value; applyFilterToCards(); });
     filterBarEl.querySelector(".ar-f-q").addEventListener("input", (e) => { filterState.q = e.target.value; applyFilterToCards(); });
     filterBarEl.querySelector("#btn-annot-export-csv").addEventListener("click", (e) => { e.stopPropagation(); reviewActions.exportCsv(); });
+    filterBarEl.querySelector("#btn-annot-export-xlsx").addEventListener("click", (e) => { e.stopPropagation(); reviewActions.exportXlsx(); });
     return filterBarEl;
+  }
+
+  function syncAuthorOptions(pdfItems) {
+    const sel = filterBarEl && filterBarEl.querySelector(".ar-f-author");
+    if (!sel) return;
+    const authors = [...new Set(pdfItems.filter((i) => !i.inReplyTo && (i.title || "").trim()).map((i) => i.title.trim()))];
+    const sig = authors.join("|");
+    if (sig === lastAuthorSig) return;
+    lastAuthorSig = sig;
+    const cur = filterState.author;
+    sel.innerHTML = '<option value="all">全部作者</option>' + authors.map((a) => {
+      const escA = a.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      return `<option value="${escA}">${escA}</option>`;
+    }).join("");
+    sel.value = authors.includes(cur) ? cur : "all";
+    filterState.author = sel.value;
   }
 
   function syncTypeOptions(pdfItems) {
@@ -537,6 +563,7 @@ export function initAnnotReview(ctx) {
   }
 
   function itemMatchesFilter(item, pdfItems) {
+    if (filterState.author !== "all" && (item.title || "").trim() !== filterState.author) return false;
     if (filterState.type !== "all" && item.subtype !== filterState.type) return false;
     if (filterState.state === "none" && item.state) return false;
     if (filterState.state !== "all" && filterState.state !== "none" && (item.state || "") !== filterState.state) return false;
@@ -553,7 +580,7 @@ export function initAnnotReview(ctx) {
     if (!S.docId) { setStatus("请先打开 PDF"); return; }
     const docId0 = S.docId;
     const pdfItems = Array.isArray(S.pdfAnnots) ? S.pdfAnnots : [];
-    const activeFilter = filterState.type !== "all" || filterState.state !== "all" || !!filterState.q.trim();
+    const activeFilter = filterState.type !== "all" || filterState.state !== "all" || filterState.author !== "all" || !!filterState.q.trim();
     const ids = activeFilter ? pdfItems.filter((i) => !i.inReplyTo && itemMatchesFilter(i, pdfItems)).map((i) => i.id) : null;
     if (activeFilter && ids.length === 0) {
       setStatus("当前筛选条件下没有已写入 PDF 的批注可导出");
@@ -569,8 +596,28 @@ export function initAnnotReview(ctx) {
     } catch (e) { setStatus("导出批注 CSV 失败: " + e); }
   }
 
+  async function exportAnnotsXlsx(savePathOpt) {
+    if (!S.docId) { setStatus("请先打开 PDF"); return; }
+    const docId0 = S.docId;
+    const pdfItems = Array.isArray(S.pdfAnnots) ? S.pdfAnnots : [];
+    const activeFilter = filterState.type !== "all" || filterState.state !== "all" || filterState.author !== "all" || !!filterState.q.trim();
+    const ids = activeFilter ? pdfItems.filter((i) => !i.inReplyTo && itemMatchesFilter(i, pdfItems)).map((i) => i.id) : null;
+    if (activeFilter && ids.length === 0) {
+      setStatus("当前筛选条件下没有已写入 PDF 的批注可导出");
+      return 0;
+    }
+    const path = (typeof savePathOpt === "string" && savePathOpt) ? savePathOpt : await ctx.saveDialog({ defaultPath: "批注列表.xlsx", filters: [{ name: "Excel 工作簿", extensions: ["xlsx"] }] });
+    if (!path) return;
+    try {
+      const n = await invoke("pdf_annot_export_xlsx", { docId: docId0, savePath: path, ids });
+      setStatus(`已导出 ${n} 条批注到 Excel (.xlsx)${activeFilter ? "（当前筛选结果）" : "（全部批注）"}`);
+      return n;
+    } catch (e) { setStatus("导出批注 Excel 失败: " + e); }
+  }
+
   const reviewActions = {
     exportCsv: exportAnnotsCsv,
+    exportXlsx: exportAnnotsXlsx,
     async commitSession() {
       if (!S.docId || !S.annots.length) { setStatus("当前没有待转存的会话批注"); return; }
       try {
@@ -654,12 +701,15 @@ export function initAnnotReview(ctx) {
       lastFilterDocId = S.docId;
       filterState.type = "all";
       filterState.state = "all";
+      filterState.author = "all";
       filterState.q = "";
       filterBarEl.querySelector(".ar-f-type").value = "all";
       filterBarEl.querySelector(".ar-f-state").value = "all";
+      filterBarEl.querySelector(".ar-f-author").value = "all";
       filterBarEl.querySelector(".ar-f-q").value = "";
     }
     syncTypeOptions(pdfItems);
+    syncAuthorOptions(pdfItems);
 
     if (!pdfItems.length && !sess.length) {
       const staleNoMatch = box.querySelector(".ar-no-match");

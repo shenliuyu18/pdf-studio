@@ -1,0 +1,28 @@
+.reflow-view {
+  position: fixed; z-index: 60; display: flex; flex-direction: column;
+  background: var(--surface, #ffffff); color: var(--text, #1f1f1f);
+  border: 1px solid var(--border, rgba(0,0,0,.12)); border-radius: 4px;
+  box-shadow: 0 4px 18px rgba(0,0,0,.10);
+}
+.reflow-view.hidden { display: none !important; }
+.rv-toolbar {
+  flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 7px 12px; border-bottom: 1px solid var(--border, rgba(0,0,0,.1));
+  background: var(--tabbar-bg, #f6f4fb); font-size: 12px;
+}
+.rv-title { font-weight: 600; margin-right: 8px; color: var(--accent-text, #7353c6); }
+.rv-toolbar select { height: 26px; font-size: 12px; border: 1px solid var(--border-strong, rgba(0,0,0,.2)); border-radius: 4px; background: var(--surface, #fff); color: var(--text, #222); padding: 0 6px; }
+.rv-tool-btn { height: 26px; min-width: 30px; padding: 0 9px; font-size: 12px; border: 1px solid var(--border-strong, rgba(0,0,0,.2)); border-radius: 4px; background: var(--surface, #fff); color: var(--text, #222); cursor: pointer; }
+.rv-tool-btn:hover { background: var(--accent-tint, #f1edfb); color: var(--accent-text, #7353c6); }
+.rv-close-btn { margin-left: auto; font-weight: 500; }
+.rv-font-val { min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-2, #555); }
+.rv-body { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
+.rv-column { max-width: 800px; margin: 0 auto; padding: 22px 44px 72px; }
+.rv-heading { font-weight: 650; line-height: 1.4; margin: 0.95em 0 0.45em; color: var(--text, #1a1a1a); }
+.rv-column .rv-h1 { font-size: 1.65em; margin-top: 0.6em; padding-bottom: 4px; border-bottom: 1px solid var(--border, rgba(0,0,0,.08)); }
+.rv-column .rv-h2 { font-size: 1.32em; }
+.rv-column .rv-h3 { font-size: 1.16em; }
+.rv-para { margin: 0 0 0.85em; text-align: justify; overflow-wrap: break-word; }
+.rv-page-mark { font-size: 11px; color: var(--text-2, #777); margin: 18px 0 10px; text-align: center; user-select: none; letter-spacing: 1px; }
+.rv-page-mark:first-child { margin-top: 0; }
+.rv-empty { padding: 48px 16px; text-align: center; color: var(--text-2, #777); font-size: 14px; line-height: 1.6; }

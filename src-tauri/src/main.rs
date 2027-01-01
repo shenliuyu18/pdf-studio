@@ -1125,6 +1125,86 @@ struct FindReplaceApplyResult {
     base64: String,
 }
 
+
+#[tauri::command]
+fn pdf_page_background_image(state: State<AppState>, doc_id: u64, image_path: String, fit: String, opacity: f32, pages: Option<Vec<u32>>) -> Result<Base64CountResult, String> {
+    let img_bytes = std::fs::read(&image_path).map_err(|e| format!("读取背景图片失败：{e}"))?;
+    if img_bytes.is_empty() || img_bytes.len() > 50 * 1024 * 1024 { return Err("背景图片为空或超过 50MB 上限".into()); }
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let count = pdf_core::pages_extra::set_page_background_image(&mut doc, &img_bytes, &fit, opacity, pages.as_deref()).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(Base64CountResult { base64: b64, count })
+}
+
+#[tauri::command]
+fn pdf_list_links(state: State<AppState>, doc_id: u64, page: Option<u32>) -> Result<Vec<pdf_core::pro_align::LinkItem>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::pro_align::list_links(&doc, page))
+}
+
+#[tauri::command]
+fn pdf_add_link(state: State<AppState>, doc_id: u64, page: u32, rect: Vec<f32>, kind: String, target: String) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro_align::add_link(d, page, &rect, &kind, &target))
+}
+
+#[tauri::command]
+fn pdf_update_link(state: State<AppState>, doc_id: u64, page: u32, id: String, kind: String, target: String) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro_align::update_link(d, page, &id, &kind, &target))
+}
+
+#[tauri::command]
+fn pdf_delete_link(state: State<AppState>, doc_id: u64, page: u32, id: String) -> Result<String, String> {
+    mutate(&state, doc_id, move |d| pdf_core::pro_align::delete_link(d, page, &id))
+}
+
+#[tauri::command]
+fn pdf_inspect_document(state: State<AppState>, doc_id: u64) -> Result<pdf_core::pro_align::InspectReport, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::pro_align::inspect_document(&doc))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InspectCleanResult {
+    base64: String,
+    removed: Vec<String>,
+}
+
+#[tauri::command]
+fn pdf_apply_inspect_clean(state: State<AppState>, doc_id: u64, opts: pdf_core::pro_align::InspectCleanOptions) -> Result<InspectCleanResult, String> {
+    let any = opts.clear_metadata || opts.remove_javascript || opts.remove_attachments || opts.remove_annotations || opts.remove_links || opts.remove_outline;
+    if !any { return Err("请至少勾选一项要清理的内容".into()); }
+    let raw = doc_bytes(&state, doc_id)?;
+    let mut doc = pdf_core::load(&raw).map_err(estr)?;
+    let removed = pdf_core::pro_align::apply_inspect_clean(&mut doc, &opts).map_err(estr)?;
+    let out = pdf_core::save_to_bytes(&doc).map_err(estr)?;
+    let b64 = commit_bytes_return(&state, doc_id, out)?;
+    Ok(InspectCleanResult { base64: b64, removed })
+}
+
+#[tauri::command]
+fn pdf_annot_export_xlsx(state: State<AppState>, doc_id: u64, save_path: String, ids: Option<Vec<String>>) -> Result<usize, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    let items = pdf_core::annot_v2::list_pdf_annots(&doc);
+    let allowed: Option<std::collections::HashSet<&str>> = ids.as_ref().map(|v| v.iter().map(|s| s.as_str()).collect());
+    let row_count = items.iter().filter(|a| a.in_reply_to.is_empty() && match &allowed { None => true, Some(set) => set.contains(a.id.as_str()) }).count();
+    let xlsx = pdf_core::openxml::annots_to_xlsx(&items, ids.as_deref()).map_err(estr)?;
+    std::fs::write(&save_path, xlsx).map_err(estr)?;
+    Ok(row_count)
+}
+
+#[tauri::command]
+fn pdf_reflow_blocks(state: State<AppState>, doc_id: u64) -> Result<Vec<pdf_core::pro_align::ReflowBlock>, String> {
+    let raw = doc_bytes(&state, doc_id)?;
+    let doc = pdf_core::load(&raw).map_err(estr)?;
+    Ok(pdf_core::pro_align::build_reflow_blocks(&doc))
+}
+
 #[tauri::command]
 fn pdf_find_replace_preview(state: State<AppState>, doc_id: u64, query: String, replacement: String, match_case: bool) -> Result<FindReplacePreview, String> {
     if query.is_empty() { return Err("查找内容不能为空".into()); }
@@ -2500,6 +2580,15 @@ fn main() {
             pdf_annot_export_csv,
             pdf_find_replace_preview,
             pdf_find_replace_apply,
+            pdf_page_background_image,
+            pdf_list_links,
+            pdf_add_link,
+            pdf_update_link,
+            pdf_delete_link,
+            pdf_inspect_document,
+            pdf_apply_inspect_clean,
+            pdf_annot_export_xlsx,
+            pdf_reflow_blocks,
             pdf_assoc::pdf_register_open_with,
             pdf_assoc::pdf_unregister_open_with,
             pdf_assoc::pdf_open_with_status,

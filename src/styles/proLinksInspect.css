@@ -1,0 +1,24 @@
+#link-manager-modal {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.34); display: flex; align-items: center; justify-content: center;
+  z-index: 390; /* below #text-modal (400) and #confirm-modal (440) so edit/confirm sub-dialogs stack above */
+  animation: f2-fade-in 150ms var(--ease-decel, ease-out);
+}
+.lm-card { width: min(720px, 94vw); max-height: 84vh; display: flex; flex-direction: column; }
+#link-manager-modal .modal-head { display: flex; align-items: center; justify-content: space-between; }
+.lm-x { border: none; background: transparent; font-size: 18px; line-height: 1; color: var(--text-2, #666); cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+.lm-x:hover { background: rgba(128,128,128,.14); color: var(--text, #222); }
+.lm-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12px; }
+.lm-scope { height: 26px; font-size: 12px; border: 1px solid var(--border-strong, rgba(0,0,0,.2)); border-radius: 4px; background: var(--surface, #fff); color: var(--text, #222); padding: 0 8px; }
+.lm-count { color: var(--text-2, #666); font-size: 12px; }
+.lm-list { max-height: 360px; overflow-y: auto; border: 1px solid var(--border, rgba(0,0,0,.12)); border-radius: 5px; background: var(--surface, #fff); }
+.lm-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border, rgba(0,0,0,.06)); font-size: 12px; }
+.lm-row:last-child { border-bottom: none; }
+.lm-pg { flex: 0 0 56px; color: var(--text-2, #666); font-variant-numeric: tabular-nums; }
+.lm-kind { flex: 0 0 auto; padding: 1px 6px; border-radius: 3px; font-size: 11px; background: var(--accent-tint, #f1edfb); color: var(--accent-text, #7353c6); }
+.lm-kind.is-goto { background: rgba(46, 135, 87, 0.14); color: #246b43; }
+.lm-target { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lm-btn { flex: 0 0 auto; height: 25px; padding: 0 9px; font-size: 11.5px; border: 1px solid var(--border-strong, rgba(0,0,0,.18)); border-radius: 4px; background: var(--surface, #fff); color: var(--text, #222); cursor: pointer; }
+.lm-btn:hover { background: var(--accent-tint, #f1edfb); color: var(--accent-text, #7353c6); }
+.lm-del-btn:hover { color: #b3261e; background: rgba(180,40,30,.08); }
+.lm-empty { padding: 34px 12px; text-align: center; color: var(--text-2, #777); font-size: 12.5px; }
+#link-manager-modal .lm-actions { justify-content: flex-start; gap: 8px; }
